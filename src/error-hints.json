@@ -25,6 +25,7 @@
     "UNSUPPORTED_ITEM": "This item is not an email (for example a meeting request or report). Skip it.",
 
     "TEXT_BUDGET_EXHAUSTED": "The reply size limit was reached. Read the remaining messages in a separate call.",
+    "BODY_INCOMPLETE": "Part of the body is not on this computer or was too long and was cut. Tell the user the saved file is incomplete; open the message in Outlook to download it fully if needed.",
     "BODY_READ_FAILED": "This body could not be read now. Read the message on its own; if that fails too, skip it and tell the user.",
     "OFFLINE_BODY_LIMIT": "Only the first 2,000,000 characters are available from local files. Use backend=com with Outlook open for the rest.",
     "OFFLINE_BODY_FORMAT": "Local files do not hold this format. Ask for format=text, or use backend=com with Outlook open.",

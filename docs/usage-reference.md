@@ -68,7 +68,7 @@ node bin/outlook.mjs mcp-config
 - 使用固定版本 `ost-mcp 0.1.0`（MIT），安装时校验 ZIP 和 EXE 的 SHA-256。支持其能够解析的 OST/PST；加密格式及一些 PST 变体不支持，遇到错误会明确报告。已有本地文件时，本地后端无需运行 Outlook；新版 Outlook 自己的缓存不属于此后端的支持范围。
 - 默认文本读取会将 HTML 缓存转换为纯文本，`body.derived_from` 标明来源。不会运行脚本或加载远程图片。解析器优先返回一种正文版本，若无法满足 `format: html` 会报错；仅有 RTF 的正文暂不转换。
 - 每封最多解析前 400 万个原始正文字符、返回其中前 200 万个转换后的字符。超过上限时 `body.source_truncated` 为 true，`total_chars` 为 null；`next_offset` 只用于当前可读部分的分页，为 null 也可能仍有未能解析的内容。
-- 本地搜索每次最多扫描 50 封候选邮件，可跟随 `next_offset` 继续。正文搜索使用独立 SQLite 索引，最多读取每封 1,600 万个原始字符；只有确认完整的正文才入索引，缺失、截断或不支持的正文会使 `body_search_incomplete` 为 true。普通 `read` 的 200 万字符上限不变。内部发件人及其他元数据无法解析时返回 null，不能视作空值或零。
+- 本地搜索每批最多扫描 50 封候选邮件，可跟随 `next_offset` 继续；正文搜索在同一请求内连续扫描多批，直到凑满 `limit`、达到 `scan_limit` 或用完 30 秒。正文搜索使用独立 SQLite 索引，最多读取每封 1,600 万个原始字符；只有确认完整的正文才入索引，缺失、截断或不支持的正文会使 `body_search_incomplete` 为 true。普通 `read` 的 200 万字符上限不变。内部发件人及其他元数据无法解析时返回 null，不能视作空值或零。
 - 附件沿用 10 MiB 上限和分块协议。部分嵌入对象不能直接读取。
 - 每次查询重新打开文件，并比较操作前后的大小和修改时间；检测到变化返回 `OFFLINE_STORE_CHANGED`。这不是完整的并发一致性保证。默认在 Outlook 关闭后使用文件模式；Outlook 正在同步时优先用 COM。
 
@@ -230,7 +230,11 @@ ID 编码了后端和对象身份，Mac ID 还绑定缓存快照；调用方应�
 .\outlook.cmd read --id '<message_id>' --body-offset 20000 --max-chars 20000
 .\outlook.cmd attachments --id '<message_id>'
 .\outlook.cmd download --id '<message_id>' --index 1 --out 'D:\work\report.xlsx'
+.\outlook.cmd read --id '<message_id>' --headers true
+.\outlook.cmd save-eml --id '<message_id>' --out-dir 'D:\work\exports'
 ```
+
+`read --headers true` 另外返回发送时间、邮件编号和每位收件人的邮箱地址，Windows 需要逐个解析收件人，会慢一些。`save-eml` 把整封邮件存成 `.eml` 文件（标题命名，含两种正文和本机可读的附件，合计最多 100 MiB）；邮件头按邮件信息重新生成，缺失的正文或附件列在 `errors` 中。
 
 ### 筛选、搜索和分页
 
@@ -248,7 +252,7 @@ ID 编码了后端和对象身份，Mac ID 还绑定缓存快照；调用方应�
 - Mac 共享搜索的 `fulltext` 统计包含 `candidates`、`indexed`、`missing`、`errors`、`pending`、`updated`、`reused`、`complete`、`revision` 和引擎信息。冷查询受 30 秒、128 MiB 的单次构建预算限制；`pending` 大于 0 或有错误时，重复相同第一页参数，直到 pending 和 errors 都为 0 后再用 `next_offset` 翻页；持续读取错误需要先刷新快照并检查正文诊断。`missing` 表示当前快照下正文未缓存或未能可靠关联；刷新后出现的新正文会重新参与索引，不是 pending；缺失正文、错误或未完成索引会通过 `body_search_incomplete` 明确返回。
 - Mac 正文索引以私有 SQLite 文件持久保存完整纯文本，跨进程复用，数据库上限为 512 MiB；源缓存刷新后会重新考虑新增或变化的正文。三字符及以上 Unicode 查询使用 trigram，一、二字符查询对候选正文做字面扫描。Python 的 SQLite 构建需支持 FTS5/trigram，不支持或达到上限时返回明确索引错误。Windows 使用 Node 内置 SQLite 的独立实现，见下一条；两端均不提供实时服务器状态保证。
 - Windows 的 `search_body: true` 同样支持中文短词、字面匹配、增量持久化和 `body_snippet`。仅传人员、不传关键词时仍走元数据搜索，不读取或索引正文。Windows 源码部署需 Node 24+；安装器内置版本已满足要求。索引位于服务状态目录的 `fulltext` 子目录，继承当前用户/SYSTEM 的 Windows ACL，数据库上限 512 MiB。只写服务索引，不调用邮件保存、移动或标记已读操作。
-- Windows 每次最多扫描 50 个当前候选项目；先应用收到时间、文件夹和人员条件，再索引完整正文。COM 用邮件 change key 与下载状态识别变化；没有可靠 change key 时本次读取可检索，但不持久复用。离线解析器未暴露逐邮件 change key，因此 OST/PST 的文件大小/修改时间/身份变化后，当前候选正文会重新校验，即使邮件 `modified` 没变。每次都重新枚举候选邮件，不用发送时间或修改时间高水位排除新邮件。
+- Windows 正文搜索每批扫描 50 个当前候选项目，同一请求内连续扫描多批，直到凑满 `limit`、达到 `scan_limit` 或用完 30 秒；先应用收到时间、文件夹和人员条件，再索引完整正文。COM 用邮件 change key 与下载状态识别变化；没有可靠 change key 时本次读取可检索，但不持久复用。离线解析器未暴露逐邮件 change key，因此 OST/PST 的文件大小/修改时间/身份变化后，当前候选正文会重新校验，即使邮件 `modified` 没变。每次都重新枚举候选邮件，不用发送时间或修改时间高水位排除新邮件。
 - Windows 正文索引仅允许已验证的收件箱、已发送及子目录，排除已删除。COM 使用 Outlook 默认目录 ID，离线模式使用解析器的标准目录树和中英文目录名；无法确认范围时返回 `FULLTEXT_FOLDER_SCOPE`。共享接口仍一次查询一个文件夹，不自动递归。
 - Windows `fulltext` 返回本次候选的 `indexed`、`reused`、`updated`、`missing`、`errors`、`pending` 等统计。`retry_required=true` 时用本页原参数重试，`next_offset` 保持本页起点；全部可处理后再翻页。缺失、截断、格式不支持的正文会报告不完整，并在以后查询重试。`complete` 仅表示分页结束，`body_search_incomplete` 表示正文覆盖不足。单次目标预算 30 秒/128 MiB，其中预留 5 秒复核来源，单封最多 1,600 万 UTF-16 字符；超限正文不保存为完整结果。附件不参与索引。
 - 热查询返回前也会复核来源：COM 重新核对候选邮件的变更标识和当前目录，离线模式重新检查文件版本。检测到同步、编辑或移动会明确报错，重试当前页即可；分页仍不是邮箱快照。COM 的 `Body` 属性会先读取整段正文，然后才检查长度上限，因此 1,600 万字符是索引上限，不是 Outlook 读取时的内存上限。

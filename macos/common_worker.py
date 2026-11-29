@@ -103,7 +103,7 @@ FIELDS = {
     "folders": {"folder", "offset", "limit"},
     "messages": {"folder", "offset", "limit", "unread", "after", "before", "scan_limit"},
     "search": {"folder", "offset", "limit", "unread", "after", "before", "scan_limit", "query", "search_body", "person", "person_role"},
-    "read": {"id", "format", "body_offset", "max_chars"},
+    "read": {"id", "format", "body_offset", "max_chars", "headers"},
     "attachments": {"id"},
     "read_attachment": {"id", "index", "max_bytes", "byte_offset", "chunk_bytes"},
     "context_bundle": BUNDLE_OPTIONS | {"from_date", "to_date"},
@@ -205,6 +205,15 @@ class CommonReader:
                 "attachments_complete": False,
                 "folder_id": encode_id("folder", row["folder_id"], index["snapshot"]),
                 "folder_path": row["folder_path"], "folder_status": row["folder_status"]}
+
+    @staticmethod
+    def recipients(row):
+        """Verified To/Cc recipients; a role the cache could not verify is left out."""
+        status = row.get("participants_status") or {}
+        participants = row.get("participants") or {}
+        return [{"role": role, "name": person.get("name") or None, "address": person.get("address") or None,
+                 "smtp_address": person.get("address") if "@" in (person.get("address") or "") else None}
+                for role in ("to", "cc") if status.get(role) == "verified" for person in participants.get(role, [])]
 
     @staticmethod
     def attachment_metadata(row):
@@ -536,7 +545,12 @@ class CommonReader:
         if method == "read":
             offset = number(params, "body_offset", 0, 0, 100000000)
             maximum = number(params, "max_chars", 20000, 1, 200000)
-            return {**context, **self._read(directory, index, row, offset, maximum, body_format)}
+            if "headers" in params and type(params["headers"]) is not bool:
+                fail("INVALID_ARGUMENT", "headers must be boolean")
+            result = {**context, **self._read(directory, index, row, offset, maximum, body_format)}
+            if params.get("headers"):
+                result["recipients"] = self.recipients(row)
+            return result
         attachments = self.attachment_metadata(row)
         if method == "attachments":
             return {**context, "attachments": attachments, "attachments_complete": False}

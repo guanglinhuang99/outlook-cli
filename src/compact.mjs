@@ -61,6 +61,18 @@ export function compactMessage(message) {
       return entry;
     });
   }
+  if (Array.isArray(message.recipients)) {
+    // Only present when headers were requested.
+    take('sent_at');
+    take('internet_message_id');
+    result.recipients = message.recipients.map(item => {
+      const entry = { role: item.role };
+      if (present(item.name)) entry.name = item.name;
+      const address = item.smtp_address ?? item.address;
+      if (present(address)) entry.address = address;
+      return entry;
+    });
+  }
   if (message.body !== undefined) result.body = compactBody(message.body);
   for (const [key, normal] of Object.entries(normalStatus)) {
     if (present(message[key]) && !normal.includes(message[key])) result[key] = message[key];

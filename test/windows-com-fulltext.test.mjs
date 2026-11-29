@@ -145,3 +145,9 @@ test('PowerShell batch property path preserves guards, error fallbacks and whole
   assert.equal(output.pass, true);
   assert.equal(output.batch_properties, true);
 });
+
+test('a chunked attachment download reads the attachment from Outlook once', { skip: powershell ? false : 'PowerShell unavailable' }, async () => {
+  const fixture = new URL('./fixtures/windows-attachment-worker.ps1', import.meta.url);
+  const result = await runFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(fixture)]);
+  assert.equal(JSON.parse(result.stdout.trim()).pass, true);
+});

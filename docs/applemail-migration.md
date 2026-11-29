@@ -8,6 +8,7 @@
 | 更多目录和未读筛选 | `stores`、`folders`、`messages --unread true` | 本地目录和 Osa 未读观察 |
 | 追溯会话、持续监控、分拣任务 | `conversation`、`delta-bundle`、`task-bundle` | 本地固定快照及可重复使用的检查点 |
 | 运行附件摘要或一次导出整封邮件的附件 | `attachment-text`、`download-all` | 本地 Outlook 缓存 |
+| 把整封邮件存成 .eml 文件 | `save-eml` | 本地 Outlook 缓存 |
 | 按语义查找正文 | `semantic sync`、`semantic search`、`semantic status` | 本机模型与可验证的缓存正文 |
 | 一次读取 50 封邮件与指定附件，查询和导出证据 | `knowledge bundle`、`knowledge sync/search/read/source/export` | 本地缓存派生文本、私有索引与 SHA-256 |
 | 查看日历和日程 | `calendar status/calendars/agenda` | 已授权的 macOS EventKit |

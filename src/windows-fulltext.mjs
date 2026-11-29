@@ -1,8 +1,58 @@
+const WINDOW = 50;
+const SEARCH_MS = 30000;
+// A later window starts only with enough time left for its reads and final guard check.
+const NEXT_WINDOW_MS = 10000;
+
+function mergeStats(total, part) {
+  if (!total) return part;
+  const merged = { ...part };
+  for (const [key, value] of Object.entries(total)) {
+    if (typeof value === 'number' && typeof part[key] === 'number') merged[key] = value + part[key];
+    else if (typeof value === 'boolean' && typeof part[key] === 'boolean') merged[key] = key === 'complete' ? value && part[key] : value || part[key];
+  }
+  return merged;
+}
+
+// One body-search call keeps scanning windows of 50 candidates until it has `limit`
+// results, reaches `scan_limit`, the folder ends, or the 30 s budget runs low. This is
+// the same as the caller following next_offset itself, without the empty pages.
+export async function searchWindowsFulltext(bridge, params, index, options = {}) {
+  if (!String(params.query ?? '').trim()) return bridge.call('search', { ...params, search_body: false });
+  const deadline = Date.now() + SEARCH_MS;
+  const limit = params.limit ?? 25;
+  const scanLimit = params.scan_limit ?? 500;
+  const messages = [];
+  let offset = params.offset ?? 0;
+  let applied = 0;
+  let result;
+  while (true) {
+    const page = await searchWindow(bridge, {
+      ...params, offset, limit: limit - messages.length, scan_limit: Math.min(WINDOW, scanLimit - applied)
+    }, index, options, deadline);
+    // A later window that must be retried is dropped; the caller resumes at its start.
+    if (page.retry_required && result) {
+      result = { ...result, next_offset: offset, complete: false };
+      break;
+    }
+    messages.push(...page.messages);
+    applied += page.scan_limit_applied;
+    result = result ? {
+      ...page, scanned: (result.scanned ?? 0) + (page.scanned ?? 0),
+      body_search_incomplete: result.body_search_incomplete || page.body_search_incomplete,
+      person_search_incomplete: result.person_search_incomplete || page.person_search_incomplete,
+      fulltext: mergeStats(result.fulltext, page.fulltext)
+    } : page;
+    if (page.retry_required || page.next_offset === null || page.next_offset <= offset || messages.length >= limit || applied >= scanLimit
+        || deadline - Date.now() < NEXT_WINDOW_MS) break;
+    offset = page.next_offset;
+  }
+  return { ...result, messages, scan_limit_applied: applied };
+}
+
 // Shared orchestration; each adapter supplies fresh, filtered metadata before
 // the private index is consulted. Mailbox offsets are live, not snapshots.
-export async function searchWindowsFulltext(bridge, params, index, { inlineColdRead = false, directScan = false, deferredIndex = false } = {}) {
-  if (!String(params.query ?? '').trim()) return bridge.call('search', { ...params, search_body: false });
-  const deadline = Date.now() + 30000;
+async function searchWindow(bridge, params, index, { inlineColdRead = false, directScan = false, deferredIndex = false }, searchDeadline) {
+  const deadline = Math.min(Date.now() + SEARCH_MS, searchDeadline);
   // Leave five seconds for the final source guard check even when building
   // the index consumes its entire allowance.
   const indexDeadline = deadline - 5000;
@@ -15,7 +65,7 @@ export async function searchWindowsFulltext(bridge, params, index, { inlineColdR
   const cold = inlineColdRead && !directBudget && !deferredReady && index.beginColdRead ? await index.beginColdRead() : null;
   const coldBudget = directBudget ?? cold?.budget ?? (inlineColdRead && !index.beginColdRead ? await index.prepareColdRead?.() : null);
   const [page] = await Promise.all([bridge.call('fulltext_candidates', {
-    ...params, limit: 50, scan_limit: Math.min(params.scan_limit ?? 500, 50), defer_metadata: true,
+    ...params, limit: WINDOW, scan_limit: params.scan_limit, defer_metadata: true,
     ...(coldBudget ? { inline_body_budget: { ...coldBudget, budget_ms: Math.max(1, indexDeadline - Date.now() - 100) } } : {}),
     ...(directBudget ? { direct_scan: true, ...(directScan ? { direct_match_query: String(params.query).toLowerCase() } : {}) } : {})
   }, { timeoutMs: Math.max(1, indexDeadline - Date.now()) }), deferredReady ?? cold?.ready]);
@@ -109,7 +159,7 @@ export async function searchWindowsFulltext(bridge, params, index, { inlineColdR
   const retry = evaluated.retry_required;
   const { validation, folder_id, fulltext_capabilities, inline_bodies, ...publicPage } = page;
   return {
-    ...publicPage, messages: matches, scan_limit_applied: Math.min(params.scan_limit ?? 500, 50),
+    ...publicPage, messages: matches, scan_limit_applied: params.scan_limit,
     next_offset: retry ? (params.offset ?? 0) : next,
     complete: !retry && next === null,
     body_search_incomplete: evaluated.body_search_incomplete,

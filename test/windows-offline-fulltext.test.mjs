@@ -171,3 +171,21 @@ test('shared orchestration keeps current page when body work is pending and comb
   assert.equal(calls[0].params.scan_limit, 50);
   assert.ok(result.messages.every(item => !Object.hasOwn(item, '_fulltext_signature')));
 });
+
+test('one body search scans past empty windows of 50 instead of returning empty pages', async t => {
+  const f = await fixture(t);
+  const at = minute => `2026-10-22 ${String(10 + Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00.000`;
+  // Newest first: 120 non-matching mails, then two matches at positions 121 and 141.
+  for (let n = 0; n < 160; n++) f.add(1000 + n, n === 120 || n === 140 ? '预算' : '无关', { delivered: at(159 - n) });
+  const page = await f.search({ limit: 2, scan_limit: 500 });
+  assert.deepEqual(page.messages.map(item => decodeId(item.id).nid), [1120, 1140]);
+  assert.ok(page.scan_limit_applied > 50, 'only one window of 50 was scanned');
+  assert.equal(page.retry_required, false);
+  // The window loop stops at scan_limit; the caller continues from next_offset.
+  const bounded = await f.search({ limit: 2, scan_limit: 100 });
+  assert.equal(bounded.messages.length, 0);
+  assert.equal(bounded.scan_limit_applied, 100);
+  assert.equal(bounded.next_offset, 100);
+  const resumed = await f.search({ limit: 2, scan_limit: 500, offset: bounded.next_offset });
+  assert.deepEqual(resumed.messages.map(item => decodeId(item.id).nid), [1120, 1140]);
+});

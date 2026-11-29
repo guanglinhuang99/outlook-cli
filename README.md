@@ -139,12 +139,14 @@ node bin/outlook.mjs search --folder inbox --query '项目' --limit 25
 node bin/outlook.mjs search --folder inbox --person '张三' --person-role any --limit 25
 node bin/outlook.mjs search --folder sent --query '预算' --person 'li@example.com' --person-role to --limit 25
 node bin/outlook.mjs read --id '<message_id>' --max-chars 20000
+# 需要发送时间、邮件编号和每位收件人的邮箱地址时加 --headers true（Windows 会慢一些）
+node bin/outlook.mjs read --id '<message_id>' --headers true
 
 # 正文未读完时，使用返回的 body.next_offset 继续
 node bin/outlook.mjs read --id '<message_id>' --body-offset 20000 --max-chars 20000
 ```
 
-将示例占位符替换成响应中的真实 ID。检索结果的 `next_offset` 非空时，保持原筛选条件并用 `--offset` 继续；空白页不代表检索结束。Mac 的未读筛选仅匹配本地已验证的状态。正文搜索需显式设置 `--search-body true`，并按 `fulltext.pending` / `body_search_incomplete` 处理索引状态。Mac 的正文以文本返回。
+将示例占位符替换成响应中的真实 ID。检索结果的 `next_offset` 非空时，保持原筛选条件并用 `--offset` 继续；空白页不代表检索结束。Mac 的未读筛选仅匹配本地已验证的状态。正文搜索需显式设置 `--search-body true`，并按 `fulltext.pending` / `body_search_incomplete` 处理索引状态。正文默认以文本返回，`--format html` 返回网页格式原文。
 
 ### 跨目录检索和批量读取
 
@@ -181,7 +183,7 @@ Windows COM 正文搜索默认使用自动策略（`--com-body-mode auto`，也�
 
 `com_body_mode` 只作用于 Windows COM，其他后端忽略它。离线 OST/PST 保持原有索引方式，文件未变化时复用；目前解析器没有可靠的逐邮件变更标识，文件变化后会保守重校验本次候选正文，避免漏掉刚补下载的内容。Windows 索引模式使用 Node 内置 SQLite，无需另装数据库或 Python；Windows 源码运行需 Node 24+，Windows 安装器附带的 Node 24 已满足要求。
 
-索引数据库上限 512 MiB。Windows 每次扫描最多 50 个候选项目，只允许收件箱、已发送及其子目录，排除已删除；共享接口每次查询一个文件夹，子目录需逐级遍历。首次正文读取受时间及大小预算限制：`retry_required=true` 时保持**本页原参数**重试；完成后才按 `next_offset` 翻页。检查 `fulltext` 与 `body_search_incomplete`，正文缺失、截断、格式不支持或索引错误均不能视作完整的无匹配结果。Mac 的 pending 重试与原生接口说明见下文。两平台均按接收时间筛选，不用发送时间作为增量水位；结果不代表服务器上的完整邮箱。
+索引数据库上限 512 MiB。Windows 每次请求按每批 50 个候选项目连续扫描，直到凑满 `limit`、达到 `scan_limit` 或用完 30 秒，不再返回大量空页；只允许收件箱、已发送及其子目录，排除已删除；共享接口每次查询一个文件夹，子目录需逐级遍历。首次正文读取受时间及大小预算限制：`retry_required=true` 时保持**本页原参数**重试；完成后才按 `next_offset` 翻页。检查 `fulltext` 与 `body_search_incomplete`，正文缺失、截断、格式不支持或索引错误均不能视作完整的无匹配结果。Mac 的 pending 重试与原生接口说明见下文。两平台均按接收时间筛选，不用发送时间作为增量水位；结果不代表服务器上的完整邮箱。
 ```sh
 node bin/outlook.mjs search --folder inbox --query '预算' --search-body true
 # 对同一范围反复查询时，可显式启用索引
@@ -215,9 +217,10 @@ node bin/outlook.mjs attachments --id '<message_id>'
 node bin/outlook.mjs download --id '<message_id>' --index 1 --out './report.xlsx'
 node bin/outlook.mjs download-all --id '<message_id>' --out-dir './downloads'
 node bin/outlook.mjs attachment-text --id '<message_id>' --index 1 --max-chars 8000
+node bin/outlook.mjs save-eml --id '<message_id>' --out-dir './exports'
 ```
 
-附件序号从 1 开始。下载自动分块并校验 SHA-256，拒绝覆盖已有文件。只支持可读取的普通文件附件；Mac 附件列表可能不完整，列表为空不证明原邮件没有附件。
+`save-eml` 把整封邮件存成 `.eml` 文件，任何邮件程序都能打开，可交给其他程序处理或存档。文件按邮件标题命名，包含发件人、收件人、发送时间、文本和网页两种正文，以及本机能读到的附件（合计最多 100 MiB）。Outlook 不保留可读取的原始邮件，所以邮件头是按邮件信息重新生成的；正文或附件不在本机时照样保存，并在 `errors` 里列出缺了什么。附件序号从 1 开始。下载自动分块并校验 SHA-256，拒绝覆盖已有文件。只支持可读取的普通文件附件；Mac 附件列表可能不完整，列表为空不证明原邮件没有附件。
 
 ### 管理后台服务
 

@@ -79,6 +79,19 @@ export function asText(message) {
   return convert(message.body, { wordwrap: false, limits: { maxInputLength: 16000000, maxDepth: 5000, maxChildNodes: 1000000 }, selectors: [{ selector: 'img', format: 'skip' }, { selector: 'a', options: { ignoreHref: true } }] });
 }
 
+// A download asks for one attachment per 1 MiB chunk; keep the last attachment's bytes
+// so its later chunks do not parse the local mail file again.
+const attachmentCacheMs = 120000;
+
+function attachmentChunk(entry, params) {
+  const { bytes } = entry;
+  if (bytes.length > params.max_bytes) throw localError('ATTACHMENT_TOO_LARGE', 'Attachment exceeds max_bytes');
+  const offset = Math.min(params.byte_offset, bytes.length);
+  const end = Math.min(offset + params.chunk_bytes, bytes.length);
+  return { filename: entry.filename, size_bytes: bytes.length, sha256: entry.sha256, encoding: 'base64', offset,
+    chunk_size: end - offset, next_offset: end < bytes.length ? end : null, data: bytes.subarray(offset, end).toString('base64') };
+}
+
 export class LocalFileBridge {
   constructor({ binary = process.env.OUTLOOK_LOCAL_READER ?? path.join(root, 'runtime/ost-mcp/ost-mcp.exe'), files, run, timeoutMs = 45000, fulltextIndex } = {}) {
     this.binary = binary;
@@ -360,6 +373,19 @@ export class LocalFileBridge {
         const end = body === null ? 0 : Math.min(start + params.max_chars, body.length);
         const next = body !== null && end < body.length ? end : null;
         result = { ...this.metadata(m, store, m.attachments.length), to: m.to, cc: m.cc, attachments: this.attachmentMetadata(m.attachments), body: { format: params.format, derived_from: actualFormat, text: body === null ? null : body.slice(start, end), available: body !== null, total_chars: sourceTruncated ? null : body?.length ?? null, offset: start, next_offset: next, truncated: next !== null || sourceTruncated, source_truncated: sourceTruncated } };
+        if (params.headers) {
+          result.sent_at = utc(m.submitted);
+          result.internet_message_id = null;
+          result.recipients = Array.isArray(m.recipients) ? m.recipients.filter(item => item?.kind === 'to' || item?.kind === 'cc')
+            .map(item => ({ role: item.kind, name: item.name ?? null, address: item.email ?? null,
+              smtp_address: String(item.email ?? '').includes('@') ? item.email : null })) : null;
+        }
+      } else if (method === 'read_attachment' && params.byte_offset > 0 && this.attachmentCache
+          && this.attachmentCache.key === `${store.path}|${signatures.get(store.path)}|${nid}|${params.index}`
+          && Date.now() - this.attachmentCache.readAt < attachmentCacheMs) {
+        // Later chunks of one download reuse the bytes the first chunk parsed from the same file version.
+        result = attachmentChunk(this.attachmentCache, params);
+        if (result.next_offset === null) this.attachmentCache = null;
       } else {
         const attachments = await this.invoke([store.path, '--attachments', String(nid)]);
         if (method === 'attachments') result = { attachments: this.attachmentMetadata(attachments) };
@@ -372,9 +398,10 @@ export class LocalFileBridge {
           if (raw.truncated || raw.total_bytes > params.max_bytes) throw localError('ATTACHMENT_TOO_LARGE', 'Attachment exceeds max_bytes');
           const bytes = raw.base64 !== null ? Buffer.from(raw.base64, 'base64') : Buffer.from(raw.text ?? '', 'utf8');
           if (bytes.length !== raw.total_bytes) throw localError('OFFLINE_READ_FAILED', 'Incomplete attachment data');
-          const offset = Math.min(params.byte_offset, bytes.length);
-          const end = Math.min(offset + params.chunk_bytes, bytes.length);
-          result = { filename: raw.filename, size_bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), encoding: 'base64', offset, chunk_size: end - offset, next_offset: end < bytes.length ? end : null, data: bytes.subarray(offset, end).toString('base64') };
+          const entry = { key: `${store.path}|${signatures.get(store.path)}|${nid}|${params.index}`, readAt: Date.now(),
+            bytes, filename: raw.filename, sha256: createHash('sha256').update(bytes).digest('hex') };
+          result = attachmentChunk(entry, params);
+          this.attachmentCache = result.next_offset === null ? null : entry;
         } else throw localError('INVALID_ARGUMENT', 'Unknown offline operation');
       }
       result.local_file_modified_at = store.modified;
