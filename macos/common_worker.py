@@ -16,7 +16,7 @@ if __name__ == "__main__" and unsupported_message():
     raise SystemExit(0)
 
 import outlook_local as core
-from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailError, MailService, with_outlook_notice
+from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailError, MailService
 from mcp_server import _readline_limited
 
 
@@ -395,7 +395,7 @@ class CommonReader:
                 "folder": folder, "mode": mode, **({"date": day} if today else {})}
 
     def perform(self, method, params):
-        return with_outlook_notice(deepcopy(self._perform(method, params)), self.service.outlook.notice())
+        return self.service.finish(deepcopy(self._perform(method, params)))
 
     def _perform(self, method, params):
         if method not in FIELDS or not isinstance(params, dict) or set(params) - FIELDS[method]:

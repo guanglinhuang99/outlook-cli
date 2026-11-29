@@ -18,6 +18,33 @@ import outlook_service as service
 import outlook_app  # noqa: E402
 # Tests must never open the real Outlook, even on a Mac where it is installed.
 service.OutlookApp = lambda: outlook_app.OutlookApp(platform="test")
+
+
+class FakeBackgroundRefresh:
+    """Stands in for the background refresh process; tests finish it explicitly."""
+    started = []
+
+    def __init__(self, command):
+        self.command, self.done = command, False
+        FakeBackgroundRefresh.started.append(self)
+
+    def poll(self):
+        return 0 if self.done else None
+
+    @staticmethod
+    def command_for(client):
+        """The command a stale request would start, captured without running it."""
+        client.refresh_seconds = 0
+        before = len(FakeBackgroundRefresh.started)
+        client._background = None
+        client._start_background_refresh()
+        command = FakeBackgroundRefresh.started[before].command
+        client._background = None
+        return command
+
+
+# Tests must never start a real background process against their fixtures.
+service.spawn_background_refresh = FakeBackgroundRefresh
 import test_outlook_local as fixtures
 import test_osa_scope as osa_fixtures
 
@@ -727,12 +754,57 @@ time.sleep(30)
         self.assertEqual(self.client.call('outlook_local_read', {'id': second_id})['body']['status'],
                          'cached_html')
 
+    def finish_background_refresh(self):
+        """Run the pending background update the way its process would."""
+        process = self.client._background
+        self.assertIsNotNone(process, 'no background update was started')
+        try:
+            service._background_refresh(str(self.client.state), self.client.from_date, self.client.refresh_seconds, self.client.profile)
+        finally:
+            process.done = True
+
+    def test_stale_view_answers_at_once_and_updates_in_background(self):
+        before = self.refresh()['snapshot']
+        self.scope['fingerprint'] = 'newer-mail'
+        self.client.refresh_seconds = 0
+        with patch.object(self.client, '_rebuild', wraps=self.client._rebuild) as rebuild:
+            first = self.client.call('outlook_local_search', {'limit': 1})
+            second = self.client.call('outlook_local_folders', {})
+            rebuild.assert_not_called()
+        self.assertEqual((first['snapshot'], first['cache_refresh']), (before, 'updating'))
+        self.assertEqual(first['warnings'][-1]['code'], 'CACHE_REFRESHING')
+        self.assertEqual(second['snapshot'], before)
+        started = [p for p in FakeBackgroundRefresh.started if p is self.client._background]
+        self.assertEqual(len(started), 1, 'one update at a time')
+        self.assertEqual(started[0].command[3:5], [str(Path(service.__file__).resolve()), '--background-refresh'])
+        self.finish_background_refresh()
+        self.client.refresh_seconds = 300
+        after = self.client.call('outlook_local_search', {'limit': 1})
+        self.assertNotEqual(after['snapshot'], before)
+        self.assertNotIn('cache_refresh', after)
+
+    def test_missing_view_still_refreshes_before_answering(self):
+        result = self.client.call('outlook_local_search', {'limit': 1})
+        self.assertIsNone(self.client._background)
+        self.assertNotIn('cache_refresh', result)
+
+    def test_background_refresh_process_entry_point_runs(self):
+        output = subprocess.run(
+            [*FakeBackgroundRefresh.command_for(self.client)[:-1], str(self.fixture.state / 'no-profile')],
+            capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(output.returncode, 0)
+        self.assertNotIn('ModuleNotFoundError', output.stderr)
+        self.assertNotIn('ImportError', output.stderr)
+
     def test_expired_pinned_snapshot_refreshes_before_deleted_access(self):
         before = self.refresh()['snapshot']
         first = self.client.call('outlook_local_search', {'limit': 1})
         self.scope['messages'][self.ids[1]]['folder_id'] = 'deleted'
         self.scope['fingerprint'] = 'deleted-without-explicit-refresh'
         self.client.refresh_seconds = 0
+        # The verified view answers while the update runs; afterwards the old snapshot is refused.
+        self.client.call('outlook_local_read', {'id': self.ids[1], 'snapshot': before})
+        self.finish_background_refresh()
         for method in ('outlook_local_read', 'outlook_local_attachments', 'outlook_local_attachment'):
             with self.assertRaisesRegex(ValueError, 'folder access changed'):
                 self.client.call(method, {'id': self.ids[1], 'snapshot': before, 'attachment_id': 'anything'})
@@ -744,6 +816,10 @@ time.sleep(30)
         before = self.refresh()['snapshot']
         self.scope['folders'] = []
         self.client.refresh_seconds = 0
+        self.client.call('outlook_local_read', {'id': self.ids[1], 'snapshot': before})
+        with self.assertRaisesRegex(ValueError, 'no verified'):
+            self.finish_background_refresh()
+        # A failed update is reported on the next request instead of serving the old view.
         with self.assertRaisesRegex(ValueError, 'no verified'):
             self.client.call('outlook_local_read', {'id': self.ids[1], 'snapshot': before})
         self.assertEqual(self.client._status()['snapshot'], before)

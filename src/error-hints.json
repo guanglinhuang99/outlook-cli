@@ -82,6 +82,7 @@
     "MAC_PROFILE_UNAVAILABLE": "Outlook for Mac mail data was not found or there are several accounts. Open Outlook once and let it sync; with several accounts set OUTLOOK_MAC_PROFILE and restart the service.",
     "MAC_CACHE_ERROR": "The local Outlook cache could not be read right now. Wait a minute and retry; if it repeats, restart the service.",
     "CACHE_NOT_READY": "Outlook has not finished saving the mailbox on this Mac. Make sure Outlook is open, wait a few minutes and retry.",
+    "CACHE_REFRESHING": "Newer mail is being added in the background. Use these results now; repeat the request in a minute for the latest mail.",
     "CACHE_INTEGRITY_ERROR": "Local cached data failed an integrity check. Wait a minute for Outlook to finish syncing and retry.",
 
     "OFFLINE_NO_STORES": "No local mail files were found. Open classic Outlook so it downloads mail, or configure local-stores.json.",

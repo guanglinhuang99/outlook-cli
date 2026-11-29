@@ -61,6 +61,7 @@ class OutlookAppTests(unittest.TestCase):
     def test_service_tests_use_an_outlook_stub(self):
         import test_outlook_service as fixtures
         self.assertNotEqual(fixtures.service.OutlookApp()._platform, "darwin")
+        self.assertIs(fixtures.service.spawn_background_refresh, fixtures.FakeBackgroundRefresh)
 
     def test_notice_is_added_to_results_without_dropping_existing_warnings(self):
         notice = {"outlook_connection": "started", "warning": {"code": "OUTLOOK_STARTED", "message": outlook_app.STARTED}}
