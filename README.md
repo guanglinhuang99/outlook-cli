@@ -112,7 +112,7 @@ COM 服务应与 Outlook 使用相同的 Windows 用户、交互式会话和权�
 
 ## 日常使用
 
-单封和单目录的 `node bin/outlook.mjs` 命令在两个平台通用。Windows 也可换成 `.\outlook.cmd`。成功结果为 JSON；错误写入 stderr，退出码非零。
+单封和单目录的 `node bin/outlook.mjs` 命令在两个平台通用。Windows 也可换成 `.\outlook.cmd`。成功结果为 JSON；错误写入 stderr，退出码非零，并带 `next_step` 说明下一步该怎么做。
 
 邮件列表、搜索、读信和批量结果默认是精简版：只保留选邮件、读邮件需要的字段；异常状态、未完成标记和非零计数照常返回，值为 false 的标记和为 0 的计数省略。需要诊断字段（人员、接收时间、目录的验证证据，快照和覆盖说明）时，加 `--detail full`，MCP 传 `"detail": "full"`。命令行输出到终端时带缩进，被程序读取时为单行 JSON。
 

@@ -11,9 +11,10 @@ import { openRuntimeLog, prepareRuntime, runtimeDir, root, statePath, readState,
 import { assertSafeMacPath } from '../src/mac-paths.mjs';
 import { validateCall, definitions, isBundleWorkflow, withFullDetail } from '../src/tools.mjs';
 import { nodeVersionError } from '../src/node-version.mjs';
+import { errorBody, withNextSteps } from '../src/error-hints.mjs';
 
 // Agents read piped output, where indentation only costs tokens; terminals stay readable.
-const print = value => process.stdout.write(JSON.stringify(value, null, process.stdout.isTTY ? 2 : 0) + '\n');
+const print = value => process.stdout.write(JSON.stringify(withNextSteps(value), null, process.stdout.isTTY ? 2 : 0) + '\n');
 const inputLimit = 4 * 1024 * 1024 + 32768;
 const oversizedInput = () => new Error(`Workflow JSON exceeds ${inputLimit} bytes`);
 
@@ -352,4 +353,4 @@ async function main() {
   print(await callStarting(operation, params));
 }
 
-main().catch(error => { process.stderr.write(JSON.stringify({ error: { code: error.code ?? 'CLI_ERROR', message: error.message } }) + '\n'); process.exitCode = 1; });
+main().catch(error => { process.stderr.write(JSON.stringify({ error: errorBody(error, 'CLI_ERROR') }) + '\n'); process.exitCode = 1; });

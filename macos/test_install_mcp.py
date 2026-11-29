@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
 import unittest
 
@@ -26,7 +27,9 @@ class InstallerTests(unittest.TestCase):
 
     def _write_source(self, *, optional=False):
         for name in install_mcp.REQUIRED_FILES:
-            (self.source / name).write_bytes((f"# fixture {name}\n").encode())
+            path = self.source / install_mcp.SHARED_SOURCES.get(name, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((f"# fixture {name}\n").encode())
         if optional:
             (self.source / install_mcp.OPTIONAL_FILES[0]).write_bytes(b"# fixture optional\n")
 
@@ -59,6 +62,14 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(str(version_dir / "mcp_server.py"), wrapper_text)
         self.assertEqual(stat.S_IMODE(wrapper.stat().st_mode), 0o700)
         self.assertEqual((prefix / "keep.txt").read_text(encoding="utf-8"), "leave me")
+
+    def test_installed_server_finds_the_shared_error_catalog(self):
+        result = install_mcp.install(source_root=Path(__file__).parent, prefix=self.root / "real",
+                                     python_executable=sys.executable)
+        output = subprocess.run(
+            [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, '.'); import error_hints; print(error_hints.next_step('BUSY') != error_hints._load()['default'], error_hints._PATHS[0].is_file())"],
+            cwd=result["version_dir"], capture_output=True, text=True, check=True)
+        self.assertEqual(output.stdout.split(), ["True", "True"])
 
     def test_install_is_idempotent_and_updates_owned_wrapper(self):
         prefix = self.root / "prefix"

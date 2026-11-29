@@ -223,8 +223,30 @@ class McpServerTests(unittest.TestCase):
         )
         result = response["result"]
         self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["error"]["type"], "ValueError")
-        self.assertEqual(result["structuredContent"]["error"]["message"], "fake domain failure")
+        error = result["structuredContent"]["error"]
+        self.assertEqual(error["code"], "MAC_CACHE_ERROR")
+        self.assertEqual(error["message"], "fake domain failure")
+        self.assertIn("retry", error["next_step"])
+
+    def test_coded_errors_and_item_errors_carry_next_steps(self):
+        from outlook_service import MailError
+
+        class Busy:
+            def call(self, name, arguments):
+                raise MailError("BUSY", "another client is refreshing; retry shortly")
+
+        busy = mcp_server.McpServer(Busy(), stderr=io.StringIO()).handle(
+            request("tools/call", {"name": "outlook_local_status", "arguments": {}}))["result"]
+        self.assertEqual(busy["structuredContent"]["error"]["code"], "BUSY")
+        self.assertIn("Wait", busy["structuredContent"]["error"]["next_step"])
+
+        class Partial:
+            def call(self, name, arguments):
+                return {"items": [], "errors": [{"id": "a", "code": "SCOPE_DENIED"}, {"id": "b", "code": "SCOPE_DENIED"}]}
+
+        partial = mcp_server.McpServer(Partial(), stderr=io.StringIO()).handle(
+            request("tools/call", {"name": "outlook_local_status", "arguments": {}}))["result"]
+        self.assertEqual(list(partial["structuredContent"]["next_steps"]), ["SCOPE_DENIED"])
 
     def test_json_rpc_errors_and_notifications(self):
         output = io.StringIO()

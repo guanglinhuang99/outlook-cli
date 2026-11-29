@@ -43,6 +43,14 @@ COVERAGE = ("Locally recoverable cache in proven mailbox and online archive fold
             "attachments remain explicit.")
 
 
+class MailError(ValueError):
+    """A failure with a stable code; src/error-hints.json gives agents its next step."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def folder_tree(folders):
     """Keep only unambiguous nodes with a proven parent chain to an allowed root.
 
@@ -133,7 +141,7 @@ class MailService:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise ValueError("another client is refreshing; retry shortly")
+                        raise MailError("BUSY", "another client is refreshing; retry shortly")
                     time.sleep(0.1)
             yield profile
         finally:
@@ -182,7 +190,7 @@ class MailService:
             if core.sha(json.dumps(content, sort_keys=True, ensure_ascii=False).encode())[:24] != snapshot:
                 raise ValueError("scoped snapshot checksum mismatch")
         if Path(index["profile"]).resolve() != profile:
-            raise ValueError("snapshot belongs to a different Outlook profile; refresh before reading")
+            raise MailError("SNAPSHOT_MISMATCH", "snapshot belongs to a different Outlook profile; refresh before reading")
         base = index["source_snapshot"]
         if not TOKEN.fullmatch(base):
             raise ValueError("invalid source snapshot identifier")
@@ -284,7 +292,7 @@ class MailService:
                 scope = read_scope(profile, source_rows, parse_cache=self._osa_parse_cache)
                 folders = folder_tree(scope["folders"])
                 if not folders:
-                    raise ValueError("no verified folder tree is available in the local cache; previous view retained")
+                    raise MailError("CACHE_NOT_READY", "no verified folder tree is available in the local cache; previous view retained")
             except (OSError, ValueError):
                 self._prune_failed_sources(previous_base)
                 raise
@@ -539,7 +547,7 @@ class MailService:
                     raise ValueError("export must be a regular file")
                 files.append((path, path.stat()))
         if count > MAX_EXPORT_FILES or size > MAX_EXPORT_BYTES:
-            raise ValueError("attachment cache quota exhausted by active exports; retry later")
+            raise MailError("ATTACHMENT_CACHE_FULL", "attachment cache quota exhausted by active exports; retry later")
         # Coarse filesystem timestamps can tie; this process's export order breaks ties toward newer files.
         recency = {Path(value["output"]): rank for rank, value in enumerate(self._attachment_exports.values())}
         files.sort(key=lambda row: (row[0] == protected, row[1].st_mtime_ns, recency.get(row[0], -1)), reverse=True)
@@ -549,7 +557,7 @@ class MailService:
                 size += metadata.st_size
             else:
                 if path == protected:
-                    raise ValueError("attachment cache quota exhausted by active exports; retry later")
+                    raise MailError("ATTACHMENT_CACHE_FULL", "attachment cache quota exhausted by active exports; retry later")
                 path.unlink()
         self._attachment_exports = OrderedDict(
             (key, value) for key, value in self._attachment_exports.items()
@@ -589,7 +597,7 @@ class MailService:
                     or any(row["id"] not in folders or any(
                         row.get(key) != folders[row["id"]].get(key)
                         for key in ("parent_id", "scope_root_id")) for row in index["folders"])):
-                raise ValueError("folder access changed since this snapshot; repeat search against current scope")
+                raise MailError("SNAPSHOT_MISMATCH", "folder access changed since this snapshot; repeat search against current scope")
         return directory, index
 
     @staticmethod
@@ -620,17 +628,17 @@ class MailService:
         if cursor:
             parts = cursor.split(".", 3)
             if len(parts) != 4 or parts[0] != "v1" or parts[2] != folder_signature:
-                raise ValueError("cursor belongs to another folder filter or is invalid")
+                raise MailError("CURSOR_STALE", "cursor belongs to another folder filter or is invalid")
             _, cursor_snapshot, _, raw_cursor = parts
             if snapshot is not None and snapshot != cursor_snapshot:
-                raise ValueError("cursor and folder belong to different snapshots")
+                raise MailError("CURSOR_STALE", "cursor and folder belong to different snapshots")
             snapshot = cursor_snapshot
         directory, index = self._current(snapshot)
         folders = {folder["id"]: folder for folder in index["folders"]}
         if folder_id is not None or root_folders is not None:
             allowed = {folder_id} if root_folders is None else set(root_folders)
             if not allowed.issubset(folders):
-                raise ValueError("folder is outside the verified cache scope")
+                raise MailError("SCOPE_DENIED", "folder is outside the verified cache scope")
             if descendants:
                 changed = True
                 while changed:
@@ -738,12 +746,12 @@ class MailService:
         attachment = next((row for row in message["attachments"]
                            if row["id"] == arguments["attachment_id"]), None)
         if attachment is None:
-            raise ValueError("attachment does not belong to this message")
+            raise MailError("INVALID_ID", "attachment does not belong to this message")
         if attachment["status"] != "cached_at_snapshot":
-            raise ValueError("attachment is not cached")
+            raise MailError("ATTACHMENT_NOT_CACHED", "attachment is not cached")
         source = core.source_path(Path(index["profile"]), attachment["path"])
         if core.fingerprint(source) != attachment["fingerprint"]:
-            raise ValueError("attachment is missing or changed since snapshot; build a fresh snapshot")
+            raise MailError("ATTACHMENT_CHANGED", "attachment is missing or changed since snapshot; build a fresh snapshot")
         key = (index["snapshot"], arguments["id"], arguments["attachment_id"])
         cached = self._attachment_exports.get(key)
         if cached is not None:
@@ -796,10 +804,10 @@ class MailService:
         if options.get("cursor"):
             parts = options["cursor"].split("|", 2)
             if len(parts) != 3 or parts[0] != "today-v1" or not parts[2]:
-                raise ValueError("invalid today cursor; use a cursor from outlook_local_today")
+                raise MailError("CURSOR_STALE", "invalid today cursor; use a cursor from outlook_local_today")
             _, day, options["cursor"] = parts
             if date.fromisoformat(day).isoformat() != day:
-                raise ValueError("invalid date in today cursor")
+                raise MailError("CURSOR_STALE", "invalid date in today cursor")
         result = self._search({**options, "from_date": day, "to_date": day})
         result["date"] = day
         if result["next_cursor"]:
@@ -854,4 +862,4 @@ class MailService:
                     errors.append({"id": identifier, "error": str(error)})
             return {"snapshot": index["snapshot"], "items": items, "errors": errors,
                     "body_text_chars": used, "coverage": COVERAGE}
-        raise ValueError("unknown Outlook tool")
+        raise MailError("INVALID_ARGUMENT", "unknown Outlook tool")

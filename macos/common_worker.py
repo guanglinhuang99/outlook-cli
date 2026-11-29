@@ -16,18 +16,12 @@ if __name__ == "__main__" and unsupported_message():
     raise SystemExit(0)
 
 import outlook_local as core
-from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailService, with_outlook_notice
+from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailError, MailService, with_outlook_notice
 from mcp_server import _readline_limited
 
 
-class ReadError(ValueError):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
-
-
 def fail(code, message):
-    raise ReadError(code, message)
+    raise MailError(code, message)
 
 
 def encode_id(kind, key, snapshot):
@@ -287,7 +281,7 @@ class CommonReader:
                 if identity["snapshot"] != snapshot:
                     fail("SNAPSHOT_MISMATCH", "Message IDs in a bundle must use the same snapshot")
                 identities.append((identifier, identity["key"]))
-            except ReadError as error:
+            except MailError as error:
                 errors.append({"id": identifier, "code": error.code, "message": str(error)})
         if snapshot is None:
             return {**self.cache_context(None), "items": [], "errors": errors,
@@ -606,9 +600,10 @@ def main():
             result = reader.perform(request.get("method"), request.get("params", {}))
             response = {"id": request["id"], "result": result}
         except Exception as error:
-            code = getattr(error, "code", "MAC_CACHE_ERROR")
+            code = getattr(error, "code", None)
+            code = code if isinstance(code, str) else "MAC_CACHE_ERROR"
             # Source OS errors can include private message cache paths.
-            message = str(error) if isinstance(error, (ValueError, ReadError)) else "Could not read the local Outlook cache"
+            message = str(error) if isinstance(error, ValueError) else "Could not read the local Outlook cache"
             response = {"id": request.get("id") if isinstance(request, dict) else None,
                         "error": {"code": code, "message": message}}
         print(json.dumps(response, ensure_ascii=True), flush=True)

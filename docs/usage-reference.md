@@ -279,7 +279,7 @@ Invoke-RestMethod "http://127.0.0.1:$($state.port)/rpc" -Method Post -Headers $h
 
 也可以用 CLI 传完整 JSON 参数：`outlook.cmd rpc messages --json '{"limit":5}'`，注意所用 shell 的引号规则。请求体上限 64 KiB。最多排队 32 个调用，Windows 工作进程执行超时 45 秒，Mac 因首次索引需要更久，超时为 180 秒。超时会重建工作进程，等待中的请求返回错误，由调用方决定重试。
 
-常见错误：`OUTLOOK_UNAVAILABLE`（禁用按需启动且无法连接 Outlook）、`OUTLOOK_START_FAILED`（启动或默认配置初始化失败）、`OUTLOOK_START_TIMEOUT`（启动或配置初始化超时）、`OUTLOOK_FALLBACK_FAILED`（COM 与离线读取均失败）、`OUTLOOK_TIMEOUT`（读取超时，可能忙或有弹窗）、`INVALID_ARGUMENT`、`INVALID_ID`、`ATTACHMENT_TOO_LARGE`、`UNSUPPORTED_ATTACHMENT`、`BUSY`。
+每个错误都带 `code`、`message` 和 `next_step`（下一步怎么做：是否重试、等多久、换什么做法）；结果里的逐项 `errors` 另附 `next_steps`，按错误代码各给一条。所有代码和处理办法集中在 `src/error-hints.json`，CLI、共享服务、MCP 和原生 Mac MCP 共用。常见错误：`OUTLOOK_UNAVAILABLE`（禁用按需启动且无法连接 Outlook）、`OUTLOOK_START_FAILED`（启动或默认配置初始化失败）、`OUTLOOK_START_TIMEOUT`（启动或配置初始化超时）、`OUTLOOK_FALLBACK_FAILED`（COM 与离线读取均失败）、`OUTLOOK_TIMEOUT`（读取超时，可能忙或有弹窗）、`INVALID_ARGUMENT`、`INVALID_ID`、`ATTACHMENT_TOO_LARGE`、`UNSUPPORTED_ATTACHMENT`、`BUSY`。
 
 ## 安装、开发和验证
 

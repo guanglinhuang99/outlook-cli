@@ -417,7 +417,8 @@ test('CLI reports malformed --json as an invalid argument', () => {
   ], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.deepEqual(JSON.parse(result.stderr), {
-    error: { code: 'INVALID_ARGUMENT', message: '--json must be a valid JSON object' }
+    error: { code: 'INVALID_ARGUMENT', message: '--json must be a valid JSON object',
+      next_step: 'Fix the argument named in the message and call again; retrying unchanged will fail again.' }
   });
 });
 
