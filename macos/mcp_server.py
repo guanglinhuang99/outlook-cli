@@ -17,6 +17,7 @@ import sys
 from typing import Any, Callable, Mapping, TextIO
 
 from python_version import unsupported_message
+from error_hints import next_step, with_next_steps
 
 
 SUPPORTED_PROTOCOL_VERSIONS = (
@@ -363,8 +364,8 @@ def _rpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def _tool_error(error_type: str, message: str) -> dict[str, Any]:
-    error = {"type": error_type, "message": message}
+def _tool_error(code: str, message: str) -> dict[str, Any]:
+    error = {"code": code, "message": message, "next_step": next_step(code)}
     return {
         "isError": True,
         "structuredContent": {"error": error},
@@ -373,6 +374,7 @@ def _tool_error(error_type: str, message: str) -> dict[str, Any]:
 
 
 def _tool_success(value: dict[str, Any]) -> dict[str, Any]:
+    value = with_next_steps(value)
     return {
         "isError": False,
         "structuredContent": value,
@@ -411,24 +413,25 @@ class McpServer:
 
     def _call_tool(self, params: Any) -> dict[str, Any]:
         if type(params) is not dict:
-            return _tool_error("invalid_params", "tools/call params must be an object")
+            return _tool_error("INVALID_ARGUMENT", "tools/call params must be an object")
         unknown = sorted(set(params) - {"name", "arguments", "_meta"})
         if unknown:
-            return _tool_error("invalid_params", f"unknown tools/call field(s): {', '.join(unknown)}")
+            return _tool_error("INVALID_ARGUMENT", f"unknown tools/call field(s): {', '.join(unknown)}")
         name = params.get("name")
         if type(name) is not str:
-            return _tool_error("invalid_params", "tools/call requires string name")
+            return _tool_error("INVALID_ARGUMENT", "tools/call requires string name")
         try:
             arguments = validate_tool_arguments(name, params.get("arguments", {}))
         except ValidationError as error:
-            return _tool_error("invalid_params", str(error))
+            return _tool_error("INVALID_ARGUMENT", str(error))
         try:
             value = self._service_instance().call(name, arguments)
         except Exception as error:  # service errors stay inside a successful JSON-RPC response
             self._log(f"outlook_local service error: {type(error).__name__}: {error}")
-            return _tool_error(type(error).__name__, str(error) or "service call failed")
+            code = getattr(error, "code", None)
+            return _tool_error(code if isinstance(code, str) else "MAC_CACHE_ERROR", str(error) or "service call failed")
         if type(value) is not dict:
-            return _tool_error("invalid_service_result", "service.call must return an object")
+            return _tool_error("MAC_CACHE_ERROR", "service.call must return an object")
         return _tool_success(value)
 
     def handle(self, request: Any) -> dict[str, Any] | None:

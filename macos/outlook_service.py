@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -41,6 +43,14 @@ COVERAGE = ("Locally recoverable cache in proven mailbox and online archive fold
             "excluded. Folder membership is the latest reliable local observation, not a live server "
             "guarantee. Dates use verified last delivery time in Asia/Singapore; missing bodies and "
             "attachments remain explicit.")
+
+
+class MailError(ValueError):
+    """A failure with a stable code; src/error-hints.json gives agents its next step."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 def folder_tree(folders):
@@ -96,6 +106,25 @@ def folder_tree(folders):
     return allowed
 
 
+def refresh_notice(captured_at):
+    """Tell callers the answer came from saved records while newer mail is still being added."""
+    message = (f"These results come from the local records saved at {captured_at}. Newer mail is being "
+               "added in the background; repeat the request in a minute for the latest mail.")
+    return {"cache_refresh": "updating", "warning": {"code": "CACHE_REFRESHING", "message": message}}
+
+
+def spawn_background_refresh(command):
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def with_refresh_notice(result, notice):
+    if notice and isinstance(result, dict):
+        result["cache_refresh"] = notice["cache_refresh"]
+        result["warnings"] = [*result.get("warnings", []), notice["warning"]]
+    return result
+
+
 def with_outlook_notice(result, notice):
     """Tell callers when Outlook is closed and the cache may be missing new mail."""
     if notice and isinstance(result, dict):
@@ -119,6 +148,8 @@ class MailService:
         self._osa_parse_cache = LogParseCache(path=self.state / "osa-metadata.sqlite3")
         self._fulltext_index = FullTextIndex(self.state / "fulltext.sqlite3")
         self.outlook = OutlookApp()
+        self._background = None
+        self._notice = None
 
     @contextmanager
     def _lock(self):
@@ -133,7 +164,7 @@ class MailService:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise ValueError("another client is refreshing; retry shortly")
+                        raise MailError("BUSY", "another client is refreshing; retry shortly")
                     time.sleep(0.1)
             yield profile
         finally:
@@ -182,7 +213,7 @@ class MailService:
             if core.sha(json.dumps(content, sort_keys=True, ensure_ascii=False).encode())[:24] != snapshot:
                 raise ValueError("scoped snapshot checksum mismatch")
         if Path(index["profile"]).resolve() != profile:
-            raise ValueError("snapshot belongs to a different Outlook profile; refresh before reading")
+            raise MailError("SNAPSHOT_MISMATCH", "snapshot belongs to a different Outlook profile; refresh before reading")
         base = index["source_snapshot"]
         if not TOKEN.fullmatch(base):
             raise ValueError("invalid source snapshot identifier")
@@ -234,15 +265,40 @@ class MailService:
             self._index_cache.popitem(last=False)
         return directory, deepcopy(index) if copy_index else index
 
-    def _fresh(self):
+    def _freshness(self):
+        """fresh; stale (verified view older than refresh_seconds); or missing.
+
+        A failed refresh removes REFRESH.json, so its view is missing, never stale."""
         try:
             check = json.loads((self.state / "REFRESH.json").read_text())
             _, index = self._load(copy_index=False)
-            return (check["snapshot"] == index["snapshot"] and
-                    0 <= time.time() - check["checked_unix"] < self.refresh_seconds and
-                    core.day_start(index["summary"]["scope_from_date"]) <= core.day_start(self.from_date))
+            if (check["snapshot"] != index["snapshot"] or
+                    core.day_start(index["summary"]["scope_from_date"]) > core.day_start(self.from_date)):
+                return "missing"
+            age = time.time() - check["checked_unix"]
         except (OSError, ValueError, KeyError, TypeError):
+            return "missing"
+        return "fresh" if 0 <= age < self.refresh_seconds else "stale"
+
+    def _fresh(self):
+        return self._freshness() == "fresh"
+
+    def _start_background_refresh(self):
+        """Update the view in a separate process; True while an update is running."""
+        if self._background is not None and self._background.poll() is None:
+            return True
+        # The refresh lock serializes this process with every other client, like a
+        # second service would be. A failure removes REFRESH.json, so the next
+        # request refreshes in the foreground and reports the error.
+        # -I would drop this directory from the import path; -E -s keep the environment out.
+        command = [sys.executable, "-E", "-s", str(Path(__file__).resolve()), "--background-refresh",
+                   str(self.state), self.from_date, str(self.refresh_seconds), self.profile or ""]
+        try:
+            self._background = spawn_background_refresh(command)
+        except OSError:
+            self._background = None
             return False
+        return True
 
     def _write_json(self, target, value):
         if target.is_symlink():
@@ -258,140 +314,148 @@ class MailService:
     def _refresh(self, from_date=None, automatic=False):
         requested = from_date or self.from_date
         date.fromisoformat(requested)
-        with self._lock() as profile:
-            if automatic and self._fresh():
-                return self._status()
-            self._clean_abandoned_builds()
-            previous_base = None
-            source_pointer = self.state / "CURRENT"
-            if source_pointer.exists() or source_pointer.is_symlink():
-                core._private_file(source_pointer, "source snapshot pointer")
-                previous_base = source_pointer.read_text().strip()
-                if not TOKEN.fullmatch(previous_base):
-                    raise ValueError("invalid source snapshot pointer")
-            # A failed refresh must not leave the previous scope marked fresh.
-            (self.state / "REFRESH.json").unlink(missing_ok=True)
-            # The raw parser knows sent time only. Do not trim by sent date before
-            # associating delivery evidence: a much older mail may arrive today.
-            core.make_snapshot(SimpleNamespace(
-                state=str(self.state), profile=str(profile), from_date="0001-01-01",
-                freeze_bodies=False, include_osa_candidates=True,
-            ))
-            _, base = core.load_index(self.state)
-            source_rows = base["items"] + base.pop("osa_sent_candidates")
-            from osa_scope import read_scope
-            try:
-                scope = read_scope(profile, source_rows, parse_cache=self._osa_parse_cache)
-                folders = folder_tree(scope["folders"])
-                if not folders:
-                    raise ValueError("no verified folder tree is available in the local cache; previous view retained")
-            except (OSError, ValueError):
-                self._prune_failed_sources(previous_base)
-                raise
-            items, outside, unknown = [], 0, 0
-            cutoff = core.day_start(requested)
-            for row in source_rows:
-                membership = scope["messages"].get(row["id"])
-                if (membership is None or not membership.get("folder_id") or
-                        membership.get("folder_status") not in VERIFIED_MEMBERSHIP):
+        try:
+            with self._lock() as profile:
+                if automatic and self._fresh():
+                    return self._status()
+                return self._rebuild(profile, requested, from_date)
+        except BaseException as error:
+            # A failed refresh must not leave the previous view usable, not even as stale.
+            # Waiting for another client's refresh is not a failure of this view.
+            if getattr(error, "code", None) != "BUSY":
+                (self.state / "REFRESH.json").unlink(missing_ok=True)
+            raise
+
+    def _rebuild(self, profile, requested, from_date):
+        self._clean_abandoned_builds()
+        previous_base = None
+        source_pointer = self.state / "CURRENT"
+        if source_pointer.exists() or source_pointer.is_symlink():
+            core._private_file(source_pointer, "source snapshot pointer")
+            previous_base = source_pointer.read_text().strip()
+            if not TOKEN.fullmatch(previous_base):
+                raise ValueError("invalid source snapshot pointer")
+        # The raw parser knows sent time only. Do not trim by sent date before
+        # associating delivery evidence: a much older mail may arrive today.
+        core.make_snapshot(SimpleNamespace(
+            state=str(self.state), profile=str(profile), from_date="0001-01-01",
+            freeze_bodies=False, include_osa_candidates=True,
+        ))
+        _, base = core.load_index(self.state)
+        source_rows = base["items"] + base.pop("osa_sent_candidates")
+        from osa_scope import read_scope
+        try:
+            scope = read_scope(profile, source_rows, parse_cache=self._osa_parse_cache)
+            folders = folder_tree(scope["folders"])
+            if not folders:
+                raise MailError("CACHE_NOT_READY", "no verified folder tree is available in the local cache; previous view retained")
+        except (OSError, ValueError):
+            self._prune_failed_sources(previous_base)
+            raise
+        items, outside, unknown = [], 0, 0
+        cutoff = core.day_start(requested)
+        for row in source_rows:
+            membership = scope["messages"].get(row["id"])
+            if (membership is None or not membership.get("folder_id") or
+                    membership.get("folder_status") not in VERIFIED_MEMBERSHIP):
+                unknown += 1
+                continue
+            identifier = membership["folder_id"]
+            if identifier not in folders:
+                outside += 1
+                continue
+            received = membership.get("received_unix")
+            if received is not None and received < cutoff:
+                continue
+            if row["sent_unix"] is None:
+                sent = membership.get("sent_unix")
+                if sent is None:
                     unknown += 1
                     continue
-                identifier = membership["folder_id"]
-                if identifier not in folders:
-                    outside += 1
-                    continue
-                received = membership.get("received_unix")
-                if received is not None and received < cutoff:
-                    continue
-                if row["sent_unix"] is None:
-                    sent = membership.get("sent_unix")
-                    if sent is None:
-                        unknown += 1
-                        continue
-                    row = {**row, "sent_unix": sent, "time_method": "osa_sent_time_exact_identity"}
-                items.append({**row, "received_unix": received,
-                              **core.merge_participants(row, membership),
-                              "unread": membership.get("unread"),
-                              "unread_evidence": membership.get("unread_evidence"),
-                              "received_time_status": membership.get("received_time_status", "missing"),
-                              "received_time_method": membership.get("received_time_method"),
-                              "folder_id": identifier, "folder_path": folders[identifier]["path"],
-                              "folder_status": membership["folder_status"],
-                              "folder_evidence": membership.get("evidence", {}),
-                              "mailbox_state": "account_folder_latest_local_observation"})
-                # Keep object-key/version diagnostics in the source snapshot,
-                # without copying the full contact collection twice per view.
-                items[-1].pop("hx_participants", None)
-            items.sort(key=core.received_sort_key)
-            folder_rows = sorted(folders.values(), key=lambda f: (f["scope_root_id"], f["path"], f["id"]))
-            cached_message_counts = Counter(row["folder_id"] for row in items)
-            unread_counts = Counter(row["folder_id"] for row in items if row["unread"] is True)
-            unknown_unread = Counter(row["folder_id"] for row in items if row["unread"] is None)
-            for folder in folder_rows:
-                folder["cached_messages"] = cached_message_counts[folder["id"]]
-                folder["known_unread_count"] = unread_counts[folder["id"]]
-                folder["unread_unknown_count"] = unknown_unread[folder["id"]]
-            summary = {"scope_from_date": requested, "timezone": "Asia/Singapore", "date_basis": "received_at",
-                       "messages": len(items), "folders": len(folder_rows),
-                       "received_time_known": sum(r["received_unix"] is not None for r in items),
-                       "received_time_unknown": sum(r["received_unix"] is None for r in items),
-                       "unread_state_known": len(items) - sum(unknown_unread.values()),
-                       "unread_state_unknown": sum(unknown_unread.values()),
-                       "inbox_roots": sum(bool(f.get("is_inbox")) for f in folder_rows),
-                       "sent_roots": sum(bool(f.get("is_sent")) for f in folder_rows),
-                       "outside_scope_excluded": outside, "unresolved_folder_excluded": unknown,
-                       "source_messages": len(source_rows),
-                       "osa_sent_time_backfilled": sum(r["time_method"] == "osa_sent_time_exact_identity" for r in items),
-                       "cached_bodies": sum(r["body"]["status"] == "cached_html" for r in items),
-                       "deferred_bodies": sum(r["body"]["status"] == "deferred" for r in items),
-                       "linked_attachments": sum(len(r["attachments"]) for r in items),
-                       "body_statuses": {s: sum(r["body"]["status"] == s for r in items)
-                                         for s in ("cached_html", "deferred", "not_cached", "not_linked", "unavailable")},
-                       "body_diagnoses": {code: sum(r["body"]["diagnosis"]["code"] == code for r in items)
-                                          for code in sorted({r["body"]["diagnosis"]["code"] for r in items})},
-                       "source_exclusions": {key: base["summary"].get(key) for key in (
-                           "identity_conflicts_excluded", "time_conflicts_excluded", "unresolved_times_excluded",
-                           "unparsed_header_frames", "attachment_conflicts_excluded")},
-                       "container": base["summary"].get("container"),
-                       "coverage": COVERAGE}
-            index = {**base, "view_version": VIEW_VERSION, "source_snapshot": base["snapshot"],
-                     "items": items, "folders": folder_rows,
-                     "scope_policy": self.scope_policy, "scope_fingerprint": scope["fingerprint"],
-                     "scope_evidence": scope["evidence"], "summary": summary}
-            index.pop("snapshot")
-            snapshot = core.sha(json.dumps(index, sort_keys=True, ensure_ascii=False).encode())[:24]
-            index["snapshot"] = snapshot
-            views = self.state / "views"
-            if views.is_symlink():
-                raise ValueError("views directory must not be a symbolic link")
-            views.mkdir(exist_ok=True, mode=0o700)
-            core._private_directory(views, "views root")
-            final = views / snapshot
-            if final.is_symlink():
-                raise ValueError("view directory must not be a symbolic link")
-            if not final.exists():
-                build = Path(tempfile.mkdtemp(prefix=f".view-{os.getpid()}-", dir=self.state))
-                try:
-                    (build / "index.json").write_text(json.dumps(index, ensure_ascii=False))
-                    (build / "index.json").chmod(0o400)
-                    build.rename(final)
-                finally:
-                    if build.exists():
-                        import shutil
-                        shutil.rmtree(build)
-            # Publish the complete immutable view before its pointer, under the shared lock.
-            with tempfile.NamedTemporaryFile(mode="w", dir=self.state, prefix=".scope-", delete=False) as handle:
-                handle.write(snapshot)
-                temporary = Path(handle.name)
+                row = {**row, "sent_unix": sent, "time_method": "osa_sent_time_exact_identity"}
+            items.append({**row, "received_unix": received,
+                          **core.merge_participants(row, membership),
+                          "unread": membership.get("unread"),
+                          "unread_evidence": membership.get("unread_evidence"),
+                          "received_time_status": membership.get("received_time_status", "missing"),
+                          "received_time_method": membership.get("received_time_method"),
+                          "folder_id": identifier, "folder_path": folders[identifier]["path"],
+                          "folder_status": membership["folder_status"],
+                          "folder_evidence": membership.get("evidence", {}),
+                          "mailbox_state": "account_folder_latest_local_observation"})
+            # Keep object-key/version diagnostics in the source snapshot,
+            # without copying the full contact collection twice per view.
+            items[-1].pop("hx_participants", None)
+        items.sort(key=core.received_sort_key)
+        folder_rows = sorted(folders.values(), key=lambda f: (f["scope_root_id"], f["path"], f["id"]))
+        cached_message_counts = Counter(row["folder_id"] for row in items)
+        unread_counts = Counter(row["folder_id"] for row in items if row["unread"] is True)
+        unknown_unread = Counter(row["folder_id"] for row in items if row["unread"] is None)
+        for folder in folder_rows:
+            folder["cached_messages"] = cached_message_counts[folder["id"]]
+            folder["known_unread_count"] = unread_counts[folder["id"]]
+            folder["unread_unknown_count"] = unknown_unread[folder["id"]]
+        summary = {"scope_from_date": requested, "timezone": "Asia/Singapore", "date_basis": "received_at",
+                   "messages": len(items), "folders": len(folder_rows),
+                   "received_time_known": sum(r["received_unix"] is not None for r in items),
+                   "received_time_unknown": sum(r["received_unix"] is None for r in items),
+                   "unread_state_known": len(items) - sum(unknown_unread.values()),
+                   "unread_state_unknown": sum(unknown_unread.values()),
+                   "inbox_roots": sum(bool(f.get("is_inbox")) for f in folder_rows),
+                   "sent_roots": sum(bool(f.get("is_sent")) for f in folder_rows),
+                   "outside_scope_excluded": outside, "unresolved_folder_excluded": unknown,
+                   "source_messages": len(source_rows),
+                   "osa_sent_time_backfilled": sum(r["time_method"] == "osa_sent_time_exact_identity" for r in items),
+                   "cached_bodies": sum(r["body"]["status"] == "cached_html" for r in items),
+                   "deferred_bodies": sum(r["body"]["status"] == "deferred" for r in items),
+                   "linked_attachments": sum(len(r["attachments"]) for r in items),
+                   "body_statuses": {s: sum(r["body"]["status"] == s for r in items)
+                                     for s in ("cached_html", "deferred", "not_cached", "not_linked", "unavailable")},
+                   "body_diagnoses": {code: sum(r["body"]["diagnosis"]["code"] == code for r in items)
+                                      for code in sorted({r["body"]["diagnosis"]["code"] for r in items})},
+                   "source_exclusions": {key: base["summary"].get(key) for key in (
+                       "identity_conflicts_excluded", "time_conflicts_excluded", "unresolved_times_excluded",
+                       "unparsed_header_frames", "attachment_conflicts_excluded")},
+                   "container": base["summary"].get("container"),
+                   "coverage": COVERAGE}
+        index = {**base, "view_version": VIEW_VERSION, "source_snapshot": base["snapshot"],
+                 "items": items, "folders": folder_rows,
+                 "scope_policy": self.scope_policy, "scope_fingerprint": scope["fingerprint"],
+                 "scope_evidence": scope["evidence"], "summary": summary}
+        index.pop("snapshot")
+        snapshot = core.sha(json.dumps(index, sort_keys=True, ensure_ascii=False).encode())[:24]
+        index["snapshot"] = snapshot
+        views = self.state / "views"
+        if views.is_symlink():
+            raise ValueError("views directory must not be a symbolic link")
+        views.mkdir(exist_ok=True, mode=0o700)
+        core._private_directory(views, "views root")
+        final = views / snapshot
+        if final.is_symlink():
+            raise ValueError("view directory must not be a symbolic link")
+        if not final.exists():
+            build = Path(tempfile.mkdtemp(prefix=f".view-{os.getpid()}-", dir=self.state))
             try:
-                temporary.replace(self.state / "CURRENT_SCOPE")
+                (build / "index.json").write_text(json.dumps(index, ensure_ascii=False))
+                (build / "index.json").chmod(0o400)
+                build.rename(final)
             finally:
-                temporary.unlink(missing_ok=True)
-            self._prune(snapshot)
-            self._write_json(self.state / "REFRESH.json", {"snapshot": snapshot, "checked_unix": time.time()})
-            if from_date is not None:
-                self.from_date = requested
-            return self._status()
+                if build.exists():
+                    import shutil
+                    shutil.rmtree(build)
+        # Publish the complete immutable view before its pointer, under the shared lock.
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.state, prefix=".scope-", delete=False) as handle:
+            handle.write(snapshot)
+            temporary = Path(handle.name)
+        try:
+            temporary.replace(self.state / "CURRENT_SCOPE")
+        finally:
+            temporary.unlink(missing_ok=True)
+        self._prune(snapshot)
+        self._write_json(self.state / "REFRESH.json", {"snapshot": snapshot, "checked_unix": time.time()})
+        if from_date is not None:
+            self.from_date = requested
+        return self._status()
 
     def _prune(self, current):
         """Keep up to three views sharing the current compressed source copy."""
@@ -539,7 +603,7 @@ class MailService:
                     raise ValueError("export must be a regular file")
                 files.append((path, path.stat()))
         if count > MAX_EXPORT_FILES or size > MAX_EXPORT_BYTES:
-            raise ValueError("attachment cache quota exhausted by active exports; retry later")
+            raise MailError("ATTACHMENT_CACHE_FULL", "attachment cache quota exhausted by active exports; retry later")
         # Coarse filesystem timestamps can tie; this process's export order breaks ties toward newer files.
         recency = {Path(value["output"]): rank for rank, value in enumerate(self._attachment_exports.values())}
         files.sort(key=lambda row: (row[0] == protected, row[1].st_mtime_ns, recency.get(row[0], -1)), reverse=True)
@@ -549,7 +613,7 @@ class MailService:
                 size += metadata.st_size
             else:
                 if path == protected:
-                    raise ValueError("attachment cache quota exhausted by active exports; retry later")
+                    raise MailError("ATTACHMENT_CACHE_FULL", "attachment cache quota exhausted by active exports; retry later")
                 path.unlink()
         self._attachment_exports = OrderedDict(
             (key, value) for key, value in self._attachment_exports.items()
@@ -576,8 +640,16 @@ class MailService:
                 "scope_evidence": index["scope_evidence"]}
 
     def _current(self, snapshot=None):
-        if not self._fresh():
+        freshness = self._freshness()
+        if freshness == "missing":
             self._refresh(automatic=True)
+        elif freshness == "stale":
+            # Answer from the verified view now and add newer mail in the background.
+            if self._start_background_refresh():
+                _, latest = self._load(copy_index=False)
+                self._notice = refresh_notice(latest["created_at"])
+            else:
+                self._refresh(automatic=True)
         # Internal readers borrow the validated snapshot; public results are
         # copied at the call boundary so clients cannot mutate cached records.
         directory, index = self._load(snapshot, copy_index=False)
@@ -589,7 +661,7 @@ class MailService:
                     or any(row["id"] not in folders or any(
                         row.get(key) != folders[row["id"]].get(key)
                         for key in ("parent_id", "scope_root_id")) for row in index["folders"])):
-                raise ValueError("folder access changed since this snapshot; repeat search against current scope")
+                raise MailError("SNAPSHOT_MISMATCH", "folder access changed since this snapshot; repeat search against current scope")
         return directory, index
 
     @staticmethod
@@ -620,17 +692,17 @@ class MailService:
         if cursor:
             parts = cursor.split(".", 3)
             if len(parts) != 4 or parts[0] != "v1" or parts[2] != folder_signature:
-                raise ValueError("cursor belongs to another folder filter or is invalid")
+                raise MailError("CURSOR_STALE", "cursor belongs to another folder filter or is invalid")
             _, cursor_snapshot, _, raw_cursor = parts
             if snapshot is not None and snapshot != cursor_snapshot:
-                raise ValueError("cursor and folder belong to different snapshots")
+                raise MailError("CURSOR_STALE", "cursor and folder belong to different snapshots")
             snapshot = cursor_snapshot
         directory, index = self._current(snapshot)
         folders = {folder["id"]: folder for folder in index["folders"]}
         if folder_id is not None or root_folders is not None:
             allowed = {folder_id} if root_folders is None else set(root_folders)
             if not allowed.issubset(folders):
-                raise ValueError("folder is outside the verified cache scope")
+                raise MailError("SCOPE_DENIED", "folder is outside the verified cache scope")
             if descendants:
                 changed = True
                 while changed:
@@ -738,12 +810,12 @@ class MailService:
         attachment = next((row for row in message["attachments"]
                            if row["id"] == arguments["attachment_id"]), None)
         if attachment is None:
-            raise ValueError("attachment does not belong to this message")
+            raise MailError("INVALID_ID", "attachment does not belong to this message")
         if attachment["status"] != "cached_at_snapshot":
-            raise ValueError("attachment is not cached")
+            raise MailError("ATTACHMENT_NOT_CACHED", "attachment is not cached")
         source = core.source_path(Path(index["profile"]), attachment["path"])
         if core.fingerprint(source) != attachment["fingerprint"]:
-            raise ValueError("attachment is missing or changed since snapshot; build a fresh snapshot")
+            raise MailError("ATTACHMENT_CHANGED", "attachment is missing or changed since snapshot; build a fresh snapshot")
         key = (index["snapshot"], arguments["id"], arguments["attachment_id"])
         cached = self._attachment_exports.get(key)
         if cached is not None:
@@ -796,10 +868,10 @@ class MailService:
         if options.get("cursor"):
             parts = options["cursor"].split("|", 2)
             if len(parts) != 3 or parts[0] != "today-v1" or not parts[2]:
-                raise ValueError("invalid today cursor; use a cursor from outlook_local_today")
+                raise MailError("CURSOR_STALE", "invalid today cursor; use a cursor from outlook_local_today")
             _, day, options["cursor"] = parts
             if date.fromisoformat(day).isoformat() != day:
-                raise ValueError("invalid date in today cursor")
+                raise MailError("CURSOR_STALE", "invalid date in today cursor")
         result = self._search({**options, "from_date": day, "to_date": day})
         result["date"] = day
         if result["next_cursor"]:
@@ -807,7 +879,12 @@ class MailService:
         return result
 
     def call(self, name, arguments):
-        return with_outlook_notice(deepcopy(self._call(name, arguments)), self.outlook.notice())
+        return self.finish(deepcopy(self._call(name, arguments)))
+
+    def finish(self, result):
+        """Add this request's Outlook and background-update notices to its result."""
+        notice, self._notice = self._notice, None
+        return with_outlook_notice(with_refresh_notice(result, notice), self.outlook.notice())
 
     def _call(self, name, arguments):
         if name == "outlook_local_status":
@@ -854,4 +931,13 @@ class MailService:
                     errors.append({"id": identifier, "error": str(error)})
             return {"snapshot": index["snapshot"], "items": items, "errors": errors,
                     "body_text_chars": used, "coverage": COVERAGE}
-        raise ValueError("unknown Outlook tool")
+        raise MailError("INVALID_ARGUMENT", "unknown Outlook tool")
+
+
+def _background_refresh(state, from_date, refresh_seconds, profile):
+    MailService(state, profile=profile or None, from_date=from_date,
+                refresh_seconds=float(refresh_seconds))._refresh(automatic=True)
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--background-refresh"] and len(sys.argv) == 6:
+    _background_refresh(*sys.argv[2:6])

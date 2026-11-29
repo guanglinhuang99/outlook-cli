@@ -29,8 +29,12 @@ REQUIRED_FILES = (
     "mcp_server.py",
     "python_version.py",
     "outlook_app.py",
+    "error_hints.py",
+    "error-hints.json",
 )
 OPTIONAL_FILES = ("hxfolders.py",)
+# Files kept elsewhere in the checkout, installed next to the modules.
+SHARED_SOURCES = {"error-hints.json": Path("..") / "src" / "error-hints.json"}
 
 
 class InstallError(ValueError):
@@ -84,7 +88,7 @@ def _ensure_directory(path: Path, label: str) -> None:
 def _source_paths(source_root: Path) -> list[tuple[str, Path]]:
     paths: list[tuple[str, Path]] = []
     for name in (*REQUIRED_FILES, *OPTIONAL_FILES):
-        path = source_root / name
+        path = source_root / SHARED_SOURCES.get(name, name)
         if not path.exists() and not path.is_symlink():
             if name in OPTIONAL_FILES:
                 continue

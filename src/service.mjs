@@ -5,6 +5,7 @@ import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { BackendRouter } from './backend.mjs';
 import { validateCall, withFullDetail } from './tools.mjs';
 import { compactMethods, compactResult } from './compact.mjs';
+import { errorBody } from './error-hints.mjs';
 import { createMcp } from './mcp.mjs';
 import path from 'node:path';
 import { prepareRuntime, publishState, runtimeDir, statePath, port } from './runtime.mjs';
@@ -63,10 +64,10 @@ export async function startService({ bridge, listenPort = port, token = randomBy
     stateDir: path.join(runtimeDir, 'read-parity') };
   const server = http.createServer(async (req, res) => {
     try {
-      if (!authenticate(req, token, listenPort)) return json(res, 403, { error: { code: 'FORBIDDEN', message: 'Local bearer authentication required' } });
+      if (!authenticate(req, token, listenPort)) return json(res, 403, { error: errorBody({ code: 'FORBIDDEN', message: 'Local bearer authentication required' }) });
       const url = req.url;
       if (url === '/status' && req.method === 'GET') return json(res, 200, { service: 'outlook-local', version: '0.3.0', pid: process.pid, port: listenPort, started_at: startedAt, queue_length: serviceBridge.queue.length, busy: Boolean(serviceBridge.active), read_only: true });
-      if (closing) return json(res, 503, { error: { code: 'STOPPING', message: 'Service is stopping' } });
+      if (closing) return json(res, 503, { error: errorBody({ code: 'STOPPING', message: 'Service is stopping' }) });
       if (url === '/shutdown' && req.method === 'POST') {
         await parseBody(req);
         json(res, 200, { stopped: true });
@@ -92,11 +93,11 @@ export async function startService({ bridge, listenPort = port, token = randomBy
       }
       if (url === '/mcp') {
         res.setHeader('Allow', 'POST');
-        return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Stateless MCP endpoint accepts POST' } });
+        return json(res, 405, { error: errorBody({ code: 'METHOD_NOT_ALLOWED', message: 'Stateless MCP endpoint accepts POST' }) });
       }
-      json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown route or unsupported HTTP method' } });
+      json(res, 404, { error: errorBody({ code: 'NOT_FOUND', message: 'Unknown route or unsupported HTTP method' }) });
     } catch (error) {
-      json(res, error.status ?? (error.code === 'INVALID_ARGUMENT' ? 400 : error.code === 'BUSY' ? 429 : 503), { error: { code: error.code ?? 'SERVICE_ERROR', message: error.message } });
+      json(res, error.status ?? (error.code === 'INVALID_ARGUMENT' ? 400 : error.code === 'BUSY' ? 429 : 503), { error: errorBody(error, 'SERVICE_ERROR') });
     }
   });
   server.requestTimeout = 15000;

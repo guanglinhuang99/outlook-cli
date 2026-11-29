@@ -80,7 +80,7 @@ class CommonWorkerTests(unittest.TestCase):
         children = self.reader.perform('folders', {'folder': 'inbox'})['folders']
         self.assertEqual(children[0]['name'], '研究')
         self.assertEqual(children[0]['unread_count'], 0)
-        with self.assertRaises(common.ReadError) as error:
+        with self.assertRaises(common.MailError) as error:
             self.reader.perform('messages', {'folder': 'deleted'})
         self.assertEqual(error.exception.code, 'FOLDER_UNAVAILABLE')
 
@@ -100,7 +100,7 @@ class CommonWorkerTests(unittest.TestCase):
              'scope_root_id': 'sent-b', 'cached_messages': 1},
         ]}
         for alias in ('inbox', 'sent'):
-            with self.assertRaises(common.ReadError) as error:
+            with self.assertRaises(common.MailError) as error:
                 self.reader.folder_key(alias, index)
             self.assertEqual(error.exception.code, 'FOLDER_AMBIGUOUS')
         self.assertEqual(self.reader.folder_key(common.encode_id('folder', 'inbox-b-child', 'a' * 24), index),
@@ -220,7 +220,7 @@ class CommonWorkerTests(unittest.TestCase):
         with patch.object(self.fixture.client, '_current', side_effect=AssertionError('invalid search must fail early')):
             for params in ({}, {'person': ' '}, {'person': 'x', 'person_role': 'bcc'}, {'person_role': 'to'},
                            {'query': '预算', 'search_body': 'true'}):
-                with self.assertRaises(common.ReadError):
+                with self.assertRaises(common.MailError):
                     self.reader.perform('search', params)
 
     def test_late_delivery_listing_defers_body_until_shared_read(self):
@@ -294,16 +294,16 @@ class CommonWorkerTests(unittest.TestCase):
     def test_unsupported_filters_and_foreign_ids_fail_explicitly(self):
         for method, params in [('messages', {'unread': 'false'}),
                                ('read', {'id': self.message_id(self.fixture.ids[0]), 'format': 'rtf'})]:
-            with self.assertRaises(common.ReadError):
+            with self.assertRaises(common.MailError):
                 self.reader.perform(method, params)
         foreign = base64.urlsafe_b64encode(json.dumps({'v': 2, 'backend': 'local', 'kind': 'message'}).encode()).decode().rstrip('=')
-        with self.assertRaises(common.ReadError) as error:
+        with self.assertRaises(common.MailError) as error:
             self.reader.perform('read', {'id': foreign})
         self.assertEqual(error.exception.code, 'BACKEND_ID_MISMATCH')
-        with self.assertRaises(common.ReadError) as error:
+        with self.assertRaises(common.MailError) as error:
             self.reader.perform('read', {'id': self.message_id(self.fixture.ids[2])})
         self.assertEqual(error.exception.code, 'SCOPE_DENIED')
-        with self.assertRaises(common.ReadError):
+        with self.assertRaises(common.MailError):
             self.reader.perform('delete', {'id': self.message_id(self.fixture.ids[0])})
 
     def test_unread_filter_keeps_unknown_out_of_read_and_unread_results(self):
@@ -434,7 +434,7 @@ class CommonWorkerTests(unittest.TestCase):
         self.assertEqual(listing[0]['index'], 1)
         for invalid in ({'chunk_bytes': 0}, {'byte_offset': 10485761}):
             with patch.object(self.fixture.client, '_attachment', side_effect=AssertionError('export must not start')):
-                with self.assertRaises(common.ReadError) as error:
+                with self.assertRaises(common.MailError) as error:
                     self.reader.perform('read_attachment', {'id': identifier, 'index': 1, **invalid})
             self.assertEqual(error.exception.code, 'INVALID_ARGUMENT')
         source_bytes = self.fixture.fixture.attachment_source.read_bytes()
@@ -462,7 +462,7 @@ class CommonWorkerTests(unittest.TestCase):
         self.assertEqual(data, source_bytes)
         self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
         self.assertEqual(before, self.fixture.fixture.profile_tree())
-        with self.assertRaises(common.ReadError) as error:
+        with self.assertRaises(common.MailError) as error:
             self.reader.perform('read_attachment', {'id': identifier, 'index': 1, 'max_bytes': 1})
         self.assertEqual(error.exception.code, 'ATTACHMENT_TOO_LARGE')
 
@@ -479,7 +479,7 @@ class CommonWorkerTests(unittest.TestCase):
         output.chmod(0o600)
         output.write_bytes(b'changed-export')
         with patch.object(self.fixture.client, '_attachment', return_value=cached):
-            with self.assertRaises(common.ReadError) as error:
+            with self.assertRaises(common.MailError) as error:
                 self.reader.perform('read_attachment', {'id': identifier, 'index': 1, 'chunk_bytes': 3})
         self.assertEqual(error.exception.code, 'ATTACHMENT_CHANGED')
 
@@ -508,7 +508,7 @@ class CommonWorkerTests(unittest.TestCase):
                          {self.message_id(identifier) for identifier in self.fixture.ids[:2]})
         self.assertEqual([item['id'] for item in plain_roots['items']], [self.message_id(self.fixture.ids[0])])
         for changed in ({**params, 'folder': 'sent'}, {**params, 'has_cached_attachments': False}):
-            with self.assertRaises(common.ReadError) as error:
+            with self.assertRaises(common.MailError) as error:
                 self.reader.perform('context_bundle', {**changed, 'cursor': first['next_cursor']})
             self.assertEqual(error.exception.code, 'INVALID_ARGUMENT')
 
@@ -529,7 +529,7 @@ class CommonWorkerTests(unittest.TestCase):
         self.assertNotEqual(first['items'][0]['id'], second['items'][0]['id'])
         self.assertEqual(new_day['date'], '2000-01-03')
         self.assertEqual(new_day['items'], [])
-        with self.assertRaisesRegex(common.ReadError, 'does not match'):
+        with self.assertRaisesRegex(common.MailError, 'does not match'):
             self.reader.perform('today_bundle', {**params, 'cursor': first['next_cursor'], 'date': '2000-01-03'})
 
     def test_today_context_keeps_metadata_for_missing_bodies(self):

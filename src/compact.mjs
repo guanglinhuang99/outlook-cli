@@ -15,7 +15,7 @@ const normalStatus = {
 const keptFlags = ['body_search_incomplete', 'person_search_incomplete', 'unread_filter_incomplete',
   'date_filter_incomplete', 'retry_required', 'folders_truncated', 'attachments_truncated'];
 const keptCounts = ['received_time_unknown', 'unread_unknown_count'];
-const passthrough = ['backend', 'data_scope', 'fallback_reason', 'fallback_message', 'outlook_connection',
+const passthrough = ['backend', 'data_scope', 'fallback_reason', 'fallback_message', 'outlook_connection', 'cache_refresh',
   'next_offset', 'next_cursor', 'complete', 'mode', 'folder', 'date', 'errors', 'warnings', 'body_complete'];
 
 function present(value) {

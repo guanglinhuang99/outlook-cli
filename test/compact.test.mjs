@@ -64,3 +64,10 @@ test('read keeps the body page, recipients and paging; bundles keep errors and c
   assert.equal(bundle.retry_required, true);
   assert.deepEqual(bundle.fulltext, { pending: 3, complete: false });
 });
+
+test('the compact view keeps the background update notice', () => {
+  const warning = { code: 'CACHE_REFRESHING', message: 'Newer mail is being added in the background' };
+  const compact = compactResult('messages', { items: [], cache_refresh: 'updating', warnings: [warning] });
+  assert.equal(compact.cache_refresh, 'updating');
+  assert.deepEqual(compact.warnings, [warning]);
+});

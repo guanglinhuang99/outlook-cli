@@ -13,6 +13,8 @@ import outlook_service as service  # noqa: E402
 import outlook_app  # noqa: E402
 # Tests must never open the real Outlook, even on a Mac where it is installed.
 service.OutlookApp = lambda: outlook_app.OutlookApp(platform="test")
+from test_outlook_service import FakeBackgroundRefresh  # noqa: E402
+service.spawn_background_refresh = FakeBackgroundRefresh
 import test_outlook_local as fixtures  # noqa: E402
 
 
