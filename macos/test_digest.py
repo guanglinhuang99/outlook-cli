@@ -10,6 +10,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 import mcp_server  # noqa: E402
 import outlook_service as service  # noqa: E402
+import outlook_app  # noqa: E402
+# Tests must never open the real Outlook, even on a Mac where it is installed.
+service.OutlookApp = lambda: outlook_app.OutlookApp(platform="test")
 import test_outlook_local as fixtures  # noqa: E402
 
 

@@ -58,6 +58,10 @@ class OutlookAppTests(unittest.TestCase):
         self.assertIsNone(self.app(broken).notice())
         self.assertIsNone(outlook_app.OutlookApp(run=FakeRun(), platform="linux").notice())
 
+    def test_service_tests_use_an_outlook_stub(self):
+        import test_outlook_service as fixtures
+        self.assertNotEqual(fixtures.service.OutlookApp()._platform, "darwin")
+
     def test_notice_is_added_to_results_without_dropping_existing_warnings(self):
         notice = {"outlook_connection": "started", "warning": {"code": "OUTLOOK_STARTED", "message": outlook_app.STARTED}}
         result = with_outlook_notice({"messages": [], "warnings": ["older"]}, notice)
