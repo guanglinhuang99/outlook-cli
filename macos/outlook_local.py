@@ -1530,6 +1530,31 @@ def read_body_page(directory, index, message_id, offset, maximum):
             "truncated": end < total_units}
 
 
+def read_html_page(directory, index, message_id, offset, maximum):
+    """Read a UTF-16-unit page of the cached HTML exactly as Outlook stored it."""
+    row = find_message(index, message_id)
+    body = _resolve_deferred_body(directory, index, row)
+    if body["status"] != "cached_html":
+        return None
+    path = _verified_raw_payload(directory, body)
+    data = path.read_bytes()
+    if sha(data) != body["sha256"]:
+        raise ValueError("frozen body payload changed during read")
+    if data.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as handle:
+            data = handle.read(MAX_BODY + 1)
+        if len(data) > MAX_BODY:
+            raise ValueError("inflated body exceeds prototype limit")
+    units = data.decode("utf-8-sig", errors="strict").encode("utf-16-le", errors="surrogatepass")
+    total_units = len(units) // 2
+    start = min(offset, total_units)
+    end = min(start + maximum, total_units)
+    return {"text": units[start * 2:end * 2].decode("utf-16-le", errors="surrogatepass"),
+            "total_chars": total_units, "offset": start,
+            "next_offset": end if end < total_units else None,
+            "truncated": end < total_units}
+
+
 def resolve_message_body(directory, index, message_id):
     """Resolve a deferred body while keeping the immutable message row intact."""
     row = find_message(index, message_id)

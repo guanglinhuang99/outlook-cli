@@ -112,13 +112,14 @@ async function run() {
   report.body_pagination = available;
   report.missing_body_reported = absent;
   stage = 'scope_and_capabilities';
-  if (health.data_scope === 'verified_inbox_sent_cache') {
-    await assert.rejects(call('messages', { folder: 'deleted' }), { code: 'SCOPE_DENIED' });
-  }
+  assert.equal(health.data_scope, 'verified_account_cache');
+  assert.equal(health.capabilities.html_body, true);
   const unread = await call('messages', { ...selection, unread: true });
   assert.ok(unread.messages.every(row => row.unread === true && row.unread_evidence));
   assert.equal(unread.unread_filter_incomplete, unread.unread_unknown_count > 0);
-  await assert.rejects(call('read', { id: sample.id, format: 'html' }), { code: 'UNSUPPORTED_FORMAT' });
+  const html = await call('read', { id: sample.id, format: 'html', max_chars: 2000 });
+  assert.equal(html.body.format, 'html');
+  if (html.body.available) assert.match(html.body.text, /</);
   report.scope_and_capabilities = true;
   stage = 'attachments';
   report.attachment_verified = false;

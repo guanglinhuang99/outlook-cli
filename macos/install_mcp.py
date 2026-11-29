@@ -28,6 +28,7 @@ REQUIRED_FILES = (
     "fulltext_index.py",
     "mcp_server.py",
     "python_version.py",
+    "outlook_app.py",
 )
 OPTIONAL_FILES = ("hxfolders.py",)
 

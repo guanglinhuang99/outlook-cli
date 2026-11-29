@@ -16,7 +16,7 @@ if __name__ == "__main__" and unsupported_message():
     raise SystemExit(0)
 
 import outlook_local as core
-from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailService
+from outlook_service import BUNDLE_SOURCE_BYTES, BUNDLE_VERIFY_BYTES, TOKEN, MailService, with_outlook_notice
 from mcp_server import _readline_limited
 
 
@@ -123,17 +123,13 @@ class CommonReader:
         self.service = service or MailService(
             state=os.environ.get("OUTLOOK_MAC_STATE_DIR", str(Path.home() / "Library/Caches/outlook-cli/mac-cache")),
             profile=os.environ.get("OUTLOOK_MAC_PROFILE"),
-            folder_scope=os.environ.get("OUTLOOK_MAC_FOLDER_SCOPE", "inbox-sent"),
         )
 
     @staticmethod
     def groups(index):
         result = {}
-        account = index.get("scope_policy") == "verified-account-cache"
         for folder in index["folders"]:
-            is_root = (folder["id"] == folder.get("scope_root_id") if account
-                       else folder.get("is_inbox") or folder.get("is_sent"))
-            if is_root:
+            if folder["id"] == folder.get("scope_root_id"):
                 key = "store:" + (folder.get("account_root_id") or folder.get("parent_id") or folder["id"])
                 result.setdefault(key, []).append(folder)
         return result
@@ -154,25 +150,20 @@ class CommonReader:
     def folder_key(self, value, index):
         folders = {row["id"]: row for row in index["folders"]}
         specials = {"inbox", "sent", "deleted", "drafts", "junk", "outbox"}
-        if value in specials - {"inbox", "sent"} and index.get("scope_policy") != "verified-account-cache":
-            fail("SCOPE_DENIED", "macOS exposes only verified Inbox, Sent Items and their known descendants")
         if value in specials:
-            groups = self.groups(index)
             flag = "is_" + value
             def matching_aliases(rows):
-                if index.get("scope_policy") == "verified-account-cache":
-                    root_ids = {row["id"] for row in rows}
-                    return [row for row in folders.values()
-                            if row.get(flag) and row.get("scope_root_id") in root_ids]
-                return [row for row in rows if row.get(flag)]
-            if index.get("scope_policy") == "verified-account-cache":
-                groups = {key: rows for key, rows in groups.items() if matching_aliases(rows)}
+                root_ids = {row["id"] for row in rows}
+                return [row for row in folders.values()
+                        if row.get(flag) and row.get("scope_root_id") in root_ids]
+            groups = {key: rows for key, rows in self.groups(index).items() if matching_aliases(rows)}
             choices = self.active_groups(index, groups) or list(groups.values())
             if len(choices) > 1:
                 fail("FOLDER_AMBIGUOUS", "Select a store and explicit folder ID; no unique cached default account")
             roots = matching_aliases(choices[0]) if choices else []
             if len(roots) != 1:
-                fail("FOLDER_UNAVAILABLE", "The requested special folder is not verified in this cache")
+                fail("FOLDER_UNAVAILABLE", f"The {value} folder is not identified in the local Outlook records; "
+                     "list folders and select one by ID")
             return roots[0]["id"]
         payload = decode_id(value, "folder")
         key = payload["key"]
@@ -230,17 +221,17 @@ class CommonReader:
 
     @staticmethod
     def cache_context(index):
-        account = index and index.get("scope_policy") == "verified-account-cache"
         return {"backend": "mac-cache",
-                "data_scope": "verified_account_cache" if account else "verified_inbox_sent_cache",
+                "data_scope": "verified_account_cache",
                 "date_basis": "received_at",
                 "snapshot": index["snapshot"] if index else None,
                 "captured_at": index["created_at"] if index else None,
                 "coverage": index["summary"]["coverage"] if index else None}
 
-    def _read(self, directory, index, row, offset, maximum):
+    def _read(self, directory, index, row, offset, maximum, body_format="text"):
         row = {**row, "body": core.resolve_message_body(directory, index, row["id"])}
-        page = core.read_body_page(directory, {**index, "items": [row]}, row["id"], offset, maximum)
+        reader = core.read_html_page if body_format == "html" else core.read_body_page
+        page = reader(directory, {**index, "items": [row]}, row["id"], offset, maximum)
         text = None if page is None else page["text"]
         total = None if page is None else page["total_chars"]
         start = 0 if page is None else page["offset"]
@@ -249,7 +240,7 @@ class CommonReader:
                           if (row.get('participants_status') or {}).get(role) == 'verified'
                           else None) for role in ('to', 'cc')}
         return {**self.metadata(row, index), **display, "attachments": self.attachment_metadata(row),
-                "body": {"format": "text", "derived_from": "html" if text is not None else None,
+                "body": {"format": body_format, "derived_from": "html" if text is not None else None,
                          "text": text, "available": text is not None, "total_chars": total,
                          "offset": start, "next_offset": next_offset, "truncated": next_offset is not None,
                          "source_truncated": False, "status": row["body"]["status"],
@@ -375,7 +366,7 @@ class CommonReader:
                 folder_id = None
         elif not descendants:
             roots = tuple(sorted(row["id"] for row in index["folders"]
-                                 if row["id"] == row.get("scope_root_id")))
+                                 if row["id"] == row.get("scope_root_id") and not row.get("explicit_only")))
 
         options = {"query": query.strip(), "field": field, "person": person, "person_role": role,
                    "from_date": first, "to_date": last, "cursor": native_cursor, "limit": limit,
@@ -410,7 +401,7 @@ class CommonReader:
                 "folder": folder, "mode": mode, **({"date": day} if today else {})}
 
     def perform(self, method, params):
-        return deepcopy(self._perform(method, params))
+        return with_outlook_notice(deepcopy(self._perform(method, params)), self.service.outlook.notice())
 
     def _perform(self, method, params):
         if method not in FIELDS or not isinstance(params, dict) or set(params) - FIELDS[method]:
@@ -421,8 +412,9 @@ class CommonReader:
             return self._messages_bundle(params)
         if "unread" in params and type(params["unread"]) is not bool:
             fail("INVALID_ARGUMENT", "unread must be boolean")
-        if params.get("format", "text") != "text":
-            fail("UNSUPPORTED_FORMAT", "Common macOS reads currently return text only")
+        body_format = params.get("format", "text")
+        if body_format not in ("text", "html"):
+            fail("INVALID_ARGUMENT", "format must be text or html")
         person, role = params.get("person"), params.get("person_role", "any")
         if method == "search":
             if "search_body" in params and type(params["search_body"]) is not bool:
@@ -444,7 +436,7 @@ class CommonReader:
             return {**context, "connected": True, "offline": True, "outlook_required": False,
                     "store_count": len(groups), "readable_store_count": len(groups),
                     "outlook_version": None, "cache_summary": index["summary"],
-                    "capabilities": {"unread_filter": True, "body_search": True, "html_body": False,
+                    "capabilities": {"unread_filter": True, "body_search": True, "html_body": True,
                                      "received_time": True, "sent_time": True},
                     "limitations": [index["summary"]["coverage"],
                                     "Folder names may be redacted; membership is a local observation, not live server state."]}
@@ -550,7 +542,7 @@ class CommonReader:
         if method == "read":
             offset = number(params, "body_offset", 0, 0, 100000000)
             maximum = number(params, "max_chars", 20000, 1, 200000)
-            return {**context, **self._read(directory, index, row, offset, maximum)}
+            return {**context, **self._read(directory, index, row, offset, maximum, body_format)}
         attachments = self.attachment_metadata(row)
         if method == "attachments":
             return {**context, "attachments": attachments, "attachments_complete": False}

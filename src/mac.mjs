@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { OutlookBridge } from './bridge.mjs';
+import { macPython } from './mac-python.mjs';
 
 export const macWorkerPath = fileURLToPath(new URL('../macos/common_worker.py', import.meta.url));
 
@@ -10,7 +11,7 @@ export class MacCacheBridge extends OutlookBridge {
     super({
       timeoutMs,
       enableWindowsFulltext: false,
-      spawnWorker: spawnWorker ?? (() => spawn(process.env.OUTLOOK_MAC_PYTHON ?? 'python3', [macWorkerPath], {
+      spawnWorker: spawnWorker ?? (() => spawn(macPython(), [macWorkerPath], {
         env: workerEnv,
         stdio: ['pipe', 'pipe', 'pipe']
       }))

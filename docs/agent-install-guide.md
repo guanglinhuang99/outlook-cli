@@ -53,7 +53,13 @@ node bin/outlook.mjs health --backend local
 
 ## 3. macOS 新安装
 
-准备 Git、Node.js 22 或更高版本、npm、Python 3.11 或更高版本，以及已经登录并同步的 Outlook。Python 读取器使用标准库，无需 pip 依赖。
+准备 Node.js 22 或更高版本、Python 3.11 或更高版本（macOS 自带的 3.9 不够，可 `brew install python`），以及已经登录并同步的 Outlook。Python 读取器使用标准库，无需 pip 依赖。推荐一条命令完成安装、启动、邮箱检查和 MCP 验证：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guanglinhuang99/outlook-cli/main/install-mac.sh | sh
+```
+
+成功时最后显示“安装完成，邮箱可以读取”，并在 `~/outlook-cli/mcp-config.local.json` 生成 MCP 配置；失败时说明缺什么、怎么补。手动安装：
 
 ```sh
 git clone --branch main --single-branch https://github.com/guanglinhuang99/outlook-cli.git "$HOME/outlook-cli"
@@ -66,7 +72,7 @@ node bin/outlook.mjs health
 node bin/outlook.mjs messages --folder inbox --limit 1
 ```
 
-Mac 使用本地缓存读取器，`health` 应返回 `connected: true`、`backend: "mac-cache"`。首次扫描可能较慢；缓存格式和本地同步范围决定可读内容，不等于服务器上的全部邮件。多个 Outlook profile 时先设置 `OUTLOOK_MAC_PROFILE`，再启动或重启服务，详见 [macOS 说明](macos.md)。Linux 目前没有真实邮箱后端。
+Mac 使用本地缓存读取器，`health` 应返回 `connected: true`、`backend: "mac-cache"`。Outlook 没开时，查询会在后台打开它并在结果的 `warnings` 里提示新邮件可能还没同步。首次扫描可能较慢；缓存格式和本地同步范围决定可读内容，不等于服务器上的全部邮件。多个 Outlook profile 时先设置 `OUTLOOK_MAC_PROFILE`，再启动或重启服务，详见 [macOS 说明](macos.md)。Linux 目前没有真实邮箱后端。
 
 ## 4. 接入 Agent 的 MCP
 

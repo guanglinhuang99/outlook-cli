@@ -80,8 +80,9 @@ class CommonWorkerTests(unittest.TestCase):
         children = self.reader.perform('folders', {'folder': 'inbox'})['folders']
         self.assertEqual(children[0]['name'], '研究')
         self.assertEqual(children[0]['unread_count'], 0)
-        with self.assertRaisesRegex(common.ReadError, 'Inbox'):
+        with self.assertRaises(common.ReadError) as error:
             self.reader.perform('messages', {'folder': 'deleted'})
+        self.assertEqual(error.exception.code, 'FOLDER_UNAVAILABLE')
 
     def test_default_folder_aliases_count_cached_descendants_per_account(self):
         index = {'folders': [
@@ -292,7 +293,7 @@ class CommonWorkerTests(unittest.TestCase):
 
     def test_unsupported_filters_and_foreign_ids_fail_explicitly(self):
         for method, params in [('messages', {'unread': 'false'}),
-                               ('read', {'id': self.message_id(self.fixture.ids[0]), 'format': 'html'})]:
+                               ('read', {'id': self.message_id(self.fixture.ids[0]), 'format': 'rtf'})]:
             with self.assertRaises(common.ReadError):
                 self.reader.perform(method, params)
         foreign = base64.urlsafe_b64encode(json.dumps({'v': 2, 'backend': 'local', 'kind': 'message'}).encode()).decode().rstrip('=')
@@ -321,28 +322,77 @@ class CommonWorkerTests(unittest.TestCase):
         self.assertEqual(bundle['unread_unknown_count'], 1)
         self.assertTrue(bundle['unread_filter_incomplete'])
 
-    def test_opt_in_account_scope_only_includes_folders_under_proven_roots(self):
+    def test_account_folders_are_readable_and_deleted_junk_need_explicit_selection(self):
         self.fixture.scope['folders'].extend([
             dict(id='root', parent_id='remote', name='mailbox', is_mail_root=True),
             dict(id='drafts', parent_id='root', name='草稿', is_drafts=True),
+            dict(id='junk', parent_id='root', name='垃圾邮件', is_junk=True),
             dict(id='archive', parent_id='remote', name='联机存档', is_archive_root=True),
             dict(id='archive-child', parent_id='archive', name='2026'),
             dict(id='orphan', parent_id='remote', name='Orphan'),
         ])
-        service = common.MailService(self.fixture.fixture.state.parent / 'account-state',
-                                     self.fixture.fixture.profile, folder_scope='account')
-        reader = common.CommonReader(service)
-        self.assertEqual(reader.perform('health', {})['data_scope'], 'verified_account_cache')
-        trash = reader.perform('messages', {'folder': 'deleted'})
-        self.assertEqual(len(trash['messages']), 1)
-        self.assertEqual(reader.perform('messages', {'folder': 'drafts'})['messages'], [])
+        self.fixture.refresh()
+        service = self.fixture.client
+        self.assertEqual(self.reader.perform('health', {})['data_scope'], 'verified_account_cache')
+        deleted_id = self.message_id(self.fixture.ids[2])
+        trash = self.reader.perform('messages', {'folder': 'deleted'})
+        self.assertEqual([row['id'] for row in trash['messages']], [deleted_id])
+        self.assertEqual(self.reader.perform('read', {'id': deleted_id})['id'], deleted_id)
+        self.assertEqual(self.reader.perform('messages', {'folder': 'drafts'})['messages'], [])
+        self.assertEqual(self.reader.perform('messages', {'folder': 'junk'})['messages'], [])
         _, index = service._load()
         folders = {folder['id']: folder for folder in index['folders']}
         self.assertNotIn('orphan', folders)
         self.assertEqual(folders['archive-child']['path'], '联机存档/2026')
-        self.assertEqual(reader.perform('context_bundle', {'folder': 'all'})['total_matched'], 3)
-        with self.assertRaisesRegex(common.ReadError, 'Inbox'):
-            self.reader.perform('messages', {'folder': 'deleted'})
+        self.assertTrue(folders['deleted']['explicit_only'])
+        self.assertTrue(folders['junk']['explicit_only'])
+        self.assertFalse(folders['drafts']['explicit_only'])
+        # Unfiltered searches and the whole-mailbox bundle never include Deleted Items or Junk Email.
+        everything = self.reader.perform('context_bundle', {'folder': 'all'})
+        self.assertNotIn(deleted_id, [item['id'] for item in everything['items']])
+        self.assertEqual(everything['total_matched'], 2)
+        roots_only = self.reader.perform('context_bundle', {'folder': 'all', 'include_subfolders': False})
+        self.assertNotIn(deleted_id, [item['id'] for item in roots_only['items']])
+        store = self.reader.perform('stores', {})['stores'][0]['root_id']
+        by_store = self.reader.perform('context_bundle', {'folder': store})
+        self.assertNotIn(deleted_id, [item['id'] for item in by_store['items']])
+        unfiltered = service.call('outlook_local_search', {})
+        self.assertNotIn(self.fixture.ids[2], [item['id'] for item in unfiltered['items']])
+        explicit = self.reader.perform('context_bundle', {'folder': 'deleted'})
+        self.assertEqual([item['id'] for item in explicit['items']], [deleted_id])
+
+    def test_closed_outlook_is_reported_on_every_shared_result(self):
+        notice = {'outlook_connection': 'started', 'warning': {'code': 'OUTLOOK_STARTED', 'message': 'Outlook was opened'}}
+        with patch.object(self.fixture.client.outlook, 'notice', return_value=notice):
+            listing = self.reader.perform('messages', {})
+            bundle = self.reader.perform('context_bundle', {'folder': 'all'})
+        for result in (listing, bundle):
+            self.assertEqual(result['outlook_connection'], 'started')
+            self.assertEqual(result['warnings'], [notice['warning']])
+        self.assertNotIn('outlook_connection', self.reader.perform('messages', {}))
+
+    def test_html_read_returns_cached_markup_in_utf16_pages(self):
+        source = self.fixture.fixture.gzip_body_source
+        original = gzip.decompress(source.read_bytes()).decode()
+        html = original.replace('</body>', '<p>🧪跨平台</p></body>')
+        source.write_bytes(gzip.compress(html.encode()))
+        self.fixture.refresh()
+        identifier = self.message_id(self.fixture.ids[1])
+        self.assertTrue(self.reader.perform('health', {})['capabilities']['html_body'])
+        full = self.reader.perform('read', {'id': identifier, 'format': 'html'})['body']
+        self.assertEqual(full['format'], 'html')
+        self.assertEqual(full['text'], html)
+        self.assertEqual(full['total_chars'], len(html.encode('utf-16-le')) // 2)
+        offset, chunks = 0, []
+        while offset is not None:
+            body = self.reader.perform('read', {'id': identifier, 'format': 'html',
+                                                'body_offset': offset, 'max_chars': 7})['body']
+            chunks.append(body['text'].encode('utf-16-le', 'surrogatepass'))
+            offset = body['next_offset']
+        self.assertEqual(b''.join(chunks).decode('utf-16-le'), html)
+        missing = self.reader.perform('read', {'id': self.message_id(self.fixture.ids[0]), 'format': 'html'})['body']
+        self.assertIsNone(missing['text'])
+        self.assertFalse(missing['available'])
 
     def test_utf16_body_pagination_preserves_chinese_and_surrogate_pairs(self):
         source = self.fixture.fixture.gzip_body_source

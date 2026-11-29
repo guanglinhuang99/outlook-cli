@@ -20,7 +20,7 @@ const define = (description, shape) => ({ description, schema: z.strictObject({ 
 const windowsBackend = z.enum(['auto', 'com', 'local']).optional()
   .describe('auto (default) uses classic Outlook and falls back to the local OST/PST cache, with warnings, only if Outlook cannot start; com never falls back; local reads only the OST/PST cache. IDs belong to one backend.');
 const bundleFilters = {
-  folder: z.union([z.enum(['inbox', 'sent', 'all', 'drafts', 'deleted', 'junk', 'outbox']), opaqueId]).default('inbox').describe('An allowed folder alias or folder ID. On Windows, all covers Inbox and Sent and uses live pagination. On macOS, all covers verified folders and Drafts, Deleted, Junk and Outbox require account scope.'),
+  folder: z.union([z.enum(['inbox', 'sent', 'all', 'drafts', 'deleted', 'junk', 'outbox']), opaqueId]).default('inbox').describe('An allowed folder alias or folder ID. On Windows, all covers Inbox and Sent and uses live pagination. On macOS, all covers every verified folder except Deleted and Junk, which must be selected by name or ID.'),
   include_subfolders: z.boolean().default(true),
   limit: integer(1, 100, 25).describe('At most 25 per page when mode=context.'),
   cursor: z.string().min(1).max(4096).optional().describe('Opaque cursor from a previous page with the same filters.'),

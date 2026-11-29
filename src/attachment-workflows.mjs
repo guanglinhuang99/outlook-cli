@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { macPython } from './mac-python.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { copyFile, link, open, realpath, stat, unlink } from 'node:fs/promises';
@@ -281,7 +282,7 @@ async function capture(command, args, input, maxOutput, spawnProcess) {
 }
 
 async function extractText({ filename, bytes }, maximum, { spawnProcess = spawn,
-  python = process.env.OUTLOOK_MAC_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'),
+  python = process.platform === 'win32' ? (process.env.OUTLOOK_MAC_PYTHON ?? 'python') : macPython(),
   pdfCommand = 'pdftotext' } = {}) {
   const ext = path.extname(filename ?? '').toLowerCase();
   if (textExtensions.has(ext)) return { text: decodeText(bytes), format: 'text', truncated: false };
