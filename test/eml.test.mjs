@@ -24,7 +24,8 @@ print(json.dumps({'subject': m['subject'], 'from': str(m['from']), 'to': str(m['
   'text': plain.get_content() if plain else None, 'html': html.get_content() if html else None,
   'attachments': [{'filename': a.get_filename(), 'type': a.get_content_type(),
     'sha256': hashlib.sha256(a.get_content()).hexdigest()} for a in m.iter_attachments()]}, ensure_ascii=False))`;
-  const result = spawnSync(python, ['-I', '-c', script, file], { encoding: 'utf8' });
+  // -X utf8: Windows consoles default to a legacy code page for Python's output.
+  const result = spawnSync(python, ['-I', '-X', 'utf8', '-c', script, file], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
