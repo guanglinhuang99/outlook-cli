@@ -735,6 +735,43 @@ function Person-Match($Mail, $Person, $Role, $SenderInfo = $null) {
     $orderedRoles = @('sender', 'to', 'cc') | Where-Object { $matchedRoles.Contains($_) }
     return @{ matched = ($matchedRoles.Count -gt 0); matched_roles = @($orderedRoles); incomplete = $incomplete; sender = $sender }
 }
+# A download asks for the same attachment once per 1 MiB chunk. Keep the bytes of the
+# last attachment read so later chunks of that download do not pull the whole file
+# from Outlook again; a request from offset 0 always reads it fresh.
+$script:attachmentCache = $null
+$script:attachmentCacheSeconds = 120
+
+function Read-Attachment($Params) {
+    $key = "$([string]$Params.id)|$([int]$Params.index)"
+    $cached = $script:attachmentCache
+    if ([int]$Params.byte_offset -gt 0 -and $null -ne $cached -and $cached.key -ceq $key -and
+        ([DateTime]::UtcNow - $cached.read_at).TotalSeconds -lt $script:attachmentCacheSeconds) {
+        $entry = $cached
+    } else {
+        $script:attachmentCache = $null
+        $mail = Get-Mail $Params.id
+        $attachments = Track ($mail.Attachments)
+        if ($Params.index -gt $attachments.Count) { throw 'INVALID_ARGUMENT: Attachment index is out of range' }
+        $attachment = Track ($attachments.Item([int]$Params.index))
+        if ($attachment.Type -ne 1) { throw 'UNSUPPORTED_ATTACHMENT: Only by-value file attachments are supported' }
+        if ($attachment.Size -gt $Params.max_bytes) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
+        $accessor = Track ($attachment.PropertyAccessor)
+        [byte[]]$bytes = $accessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x37010102')
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+        $entry = @{ key = $key; bytes = $bytes; sha256 = $hash; filename = [string]$attachment.FileName; read_at = [DateTime]::UtcNow }
+        $script:attachmentCache = $entry
+    }
+    $bytes = $entry.bytes
+    if ($bytes.Length -gt $Params.max_bytes) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
+    $offset = [Math]::Min([int]$Params.byte_offset, $bytes.Length)
+    $count = [Math]::Min([int]$Params.chunk_bytes, $bytes.Length - $offset)
+    $next = $null
+    if ($offset + $count -lt $bytes.Length) { $next = $offset + $count }
+    else { $script:attachmentCache = $null }
+    return @{ filename = $entry.filename; size_bytes = $bytes.Length; sha256 = $entry.sha256; encoding = 'base64'; offset = $offset; chunk_size = $count; next_offset = $next; data = [Convert]::ToBase64String($bytes, $offset, $count) }
+}
+
 function Get-RunningOutlook { return [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') }
 function Start-Outlook { return New-Object -ComObject Outlook.Application }
 function Release-OutlookApplication {
@@ -913,24 +950,7 @@ function Run-Operation($Method, $Params) {
             return $result
         }
         'attachments' { return @{ attachments = @(Attachment-List (Get-Mail $Params.id)) } }
-        'read_attachment' {
-            $mail = Get-Mail $Params.id
-            $attachments = Track ($mail.Attachments)
-            if ($Params.index -gt $attachments.Count) { throw 'INVALID_ARGUMENT: Attachment index is out of range' }
-            $attachment = Track ($attachments.Item([int]$Params.index))
-            if ($attachment.Type -ne 1) { throw 'UNSUPPORTED_ATTACHMENT: Only by-value file attachments are supported' }
-            if ($attachment.Size -gt $Params.max_bytes) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
-            $accessor = Track ($attachment.PropertyAccessor)
-            [byte[]]$bytes = $accessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x37010102')
-            if ($bytes.Length -gt $Params.max_bytes) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
-            $sha = [Security.Cryptography.SHA256]::Create()
-            try { $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
-            $offset = [Math]::Min([int]$Params.byte_offset, $bytes.Length)
-            $count = [Math]::Min([int]$Params.chunk_bytes, $bytes.Length - $offset)
-            $next = $null
-            if ($offset + $count -lt $bytes.Length) { $next = $offset + $count }
-            return @{ filename = [string]$attachment.FileName; size_bytes = $bytes.Length; sha256 = $hash; encoding = 'base64'; offset = $offset; chunk_size = $count; next_offset = $next; data = [Convert]::ToBase64String($bytes, $offset, $count) }
-        }
+        'read_attachment' { return Read-Attachment $Params }
         default { throw 'INVALID_ARGUMENT: Unknown operation' }
     }
 }

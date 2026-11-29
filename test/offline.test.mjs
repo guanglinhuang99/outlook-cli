@@ -193,3 +193,40 @@ test('local store mutation is reported instead of silently returning mixed data'
   t.after(() => bridge.close());
   await assert.rejects(bridge.call('health', {}), { code: 'OFFLINE_STORE_CHANGED' });
 });
+
+test('a chunked local-file attachment download parses the attachment once per file version', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'outlook-offline-attachment-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'fixture.ost');
+  await writeFile(filename, 'fixture');
+  const payload = Buffer.alloc(2_500_000, 7);
+  let reads = 0;
+  const bridge = new LocalFileBridge({ files: [filename], run: async args => {
+    if (args.includes('--attachments')) return JSON.stringify([{ nid: 5, filename: 'a.bin', data_len: payload.length, mime: 'application/octet-stream' }]);
+    if (args.includes('--attachment')) { reads++; return JSON.stringify({ filename: 'a.bin', base64: payload.toString('base64'), total_bytes: payload.length, truncated: false }); }
+    if (args[2]?.includes('FROM folders')) return JSON.stringify([{ nid: 1, parent_nid: null, name: 'Root', path: '' }, { nid: 2, parent_nid: 1, name: 'Inbox', path: '/IPM_SUBTREE/Inbox', is_search_folder: false }]);
+    return JSON.stringify([{ nid: 11, subject: 'hello', sender_name: 'A', sender_email: null, has_attachments: true, total: 1, delivered: '2026-10-20 01:00:00' }]);
+  } });
+  t.after(() => bridge.close());
+  const { messages: [message] } = await bridge.call('messages', validateCall('messages', { limit: 1 }));
+  const download = async () => {
+    const parts = [];
+    let offset = 0;
+    do {
+      const part = await bridge.call('read_attachment', validateCall('read_attachment', { id: message.id, index: 1, chunk_bytes: 1048576, byte_offset: offset }));
+      parts.push(Buffer.from(part.data, 'base64'));
+      offset = part.next_offset;
+    } while (offset !== null);
+    return Buffer.concat(parts);
+  };
+  assert.deepEqual(await download(), payload);
+  assert.equal(reads, 1, 'three chunks parsed the attachment more than once');
+  await writeFile(filename, 'fixture changed');
+  assert.deepEqual(await download(), payload);
+  assert.equal(reads, 2, 'a new download must read the file again');
+  await bridge.call('read_attachment', validateCall('read_attachment', { id: message.id, index: 1, chunk_bytes: 1048576 }));
+  await writeFile(filename, 'fixture changed again');
+  // The file changed between chunks, so the next chunk is read from the new file version.
+  await bridge.call('read_attachment', validateCall('read_attachment', { id: message.id, index: 1, chunk_bytes: 1048576, byte_offset: 1048576 }));
+  assert.equal(reads, 4, 'a chunk after the file changed reused old bytes');
+});
