@@ -373,6 +373,13 @@ export class LocalFileBridge {
         const end = body === null ? 0 : Math.min(start + params.max_chars, body.length);
         const next = body !== null && end < body.length ? end : null;
         result = { ...this.metadata(m, store, m.attachments.length), to: m.to, cc: m.cc, attachments: this.attachmentMetadata(m.attachments), body: { format: params.format, derived_from: actualFormat, text: body === null ? null : body.slice(start, end), available: body !== null, total_chars: sourceTruncated ? null : body?.length ?? null, offset: start, next_offset: next, truncated: next !== null || sourceTruncated, source_truncated: sourceTruncated } };
+        if (params.headers) {
+          result.sent_at = utc(m.submitted);
+          result.internet_message_id = null;
+          result.recipients = Array.isArray(m.recipients) ? m.recipients.filter(item => item?.kind === 'to' || item?.kind === 'cc')
+            .map(item => ({ role: item.kind, name: item.name ?? null, address: item.email ?? null,
+              smtp_address: String(item.email ?? '').includes('@') ? item.email : null })) : null;
+        }
       } else if (method === 'read_attachment' && params.byte_offset > 0 && this.attachmentCache
           && this.attachmentCache.key === `${store.path}|${signatures.get(store.path)}|${nid}|${params.index}`
           && Date.now() - this.attachmentCache.readAt < attachmentCacheMs) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { assertSafeMacPath } from './mac-paths.mjs';
 import { call as serviceCall, readState as serviceState } from './runtime.mjs';
 import { validateCall } from './tools.mjs';
+import { buildEml } from './eml.mjs';
 
 const fileLimit = 10 * 1024 * 1024;
 const chunkLimit = 1024 * 1024;
@@ -233,6 +234,88 @@ export async function downloadAllAttachments({ id, out_dir, backend }, options) 
   return { id, backend: listing.backend, data_scope: listing.data_scope, directory: directory.path,
     attachments_complete: listing.attachments_complete ?? null, complete: errors.length === 0,
     size_bytes: exportedBytes, downloaded, errors };
+}
+
+const emlBodyLimit = 2000000;
+
+async function fullBody(pinned, args, format) {
+  let text = '';
+  let offset = 0;
+  let first;
+  do {
+    const page = await pinned.call('read', validateCall('read', { ...args, format, headers: !first, body_offset: offset, max_chars: 200000 }));
+    first ??= page;
+    const body = page.body ?? {};
+    if (body.available === false || typeof body.text !== 'string') return { message: first, text: null, complete: false };
+    if (body.offset !== offset) throw attachmentError('FULLTEXT_SOURCE_CHANGED', 'The message body changed while it was read; retry');
+    text += body.text;
+    if (text.length >= emlBodyLimit && body.next_offset !== null) {
+      return { message: first, text: text.slice(0, emlBodyLimit), complete: false };
+    }
+    if (body.next_offset !== null && body.next_offset <= offset) throw attachmentError('BAD_RESPONSE', 'Body paging did not advance');
+    offset = body.next_offset;
+  } while (offset !== null);
+  return { message: first, text, complete: !first.body?.source_truncated };
+}
+
+function recipientsOf(message, role) {
+  if (Array.isArray(message.recipients)) {
+    return message.recipients.filter(item => item.role === role)
+      .map(item => ({ name: item.name, address: item.smtp_address ?? item.address }));
+  }
+  // Without verified addresses keep the display names Outlook shows.
+  return String(message[role] ?? '').split(';').map(name => name.trim()).filter(Boolean).map(name => ({ name }));
+}
+
+// Saves one message as a .eml file in out_dir, rebuilt from its properties, text
+// and HTML bodies and the attachments available on this computer.
+export async function exportEml({ id, out_dir, backend }, options) {
+  if (typeof out_dir !== 'string' || !out_dir.trim() || out_dir.includes('\0')) {
+    throw attachmentError('INVALID_ARGUMENT', 'An existing out_dir is required');
+  }
+  const args = validateCall('attachments', { id, backend });
+  const dependencies = backendOptions(options);
+  const pinned = await pinnedBackend(dependencies, true);
+  const directory = await guardedOutput(out_dir, pinned, dependencies);
+  const errors = [];
+  const text = await fullBody(pinned, args, 'text');
+  const message = text.message;
+  if (!text.complete) errors.push({ code: 'BODY_INCOMPLETE', message: 'The text body is missing or longer than 2,000,000 characters and was cut' });
+  let html = null;
+  try {
+    const result = await fullBody(pinned, args, 'html');
+    html = result.text || null;
+    if (html !== null && !result.complete) errors.push({ code: 'BODY_INCOMPLETE', message: 'The HTML body is longer than 2,000,000 characters and was cut' });
+  } catch (error) {
+    if (error.code !== 'OFFLINE_BODY_FORMAT') throw error;
+  }
+  const listing = await listedAttachments(pinned, args);
+  const attachments = [];
+  let bytesUsed = 0;
+  for (const [position, item] of listing.attachments.entries()) {
+    try {
+      if (position >= batchLimit) throw attachmentError('BATCH_COUNT_LIMIT', 'Batch attachment limit reached');
+      await pinned.check();
+      const { bytes, ...details } = await verifiedBytes(pinned, args, item, listing,
+        Math.min(fileLimit, batchByteLimit - bytesUsed));
+      bytesUsed += details.size_bytes;
+      attachments.push({ index: item.index, filename: details.filename ?? item.filename, mime: item.mime ?? null, bytes, size_bytes: details.size_bytes });
+    } catch (error) {
+      errors.push(attachmentFailure(item, error));
+      if (stateErrors.has(error.code)) throw error;
+    }
+  }
+  const eml = buildEml({
+    subject: message.subject, date: message.sent_at ?? message.received_at,
+    message_id: message.internet_message_id,
+    sender: message.sender ? { name: message.sender.name, address: message.sender.smtp_address ?? message.sender.address } : null,
+    to: recipientsOf(message, 'to'), cc: recipientsOf(message, 'cc'),
+    text: text.text, html, attachments
+  });
+  const output = await publishAttachment(directory, { bytes: eml, filename: `${message.subject || 'message'}.eml` }, 'message', pinned, dependencies);
+  return { id, backend: listing.backend ?? message.backend, data_scope: listing.data_scope ?? message.data_scope,
+    path: output, size_bytes: eml.length, html_body: html !== null,
+    attachments: attachments.map(({ bytes, ...item }) => item), complete: errors.length === 0, errors };
 }
 
 function decodeText(bytes, allowPartial = false) {

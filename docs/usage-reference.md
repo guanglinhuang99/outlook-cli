@@ -230,7 +230,11 @@ ID 编码了后端和对象身份，Mac ID 还绑定缓存快照；调用方应�
 .\outlook.cmd read --id '<message_id>' --body-offset 20000 --max-chars 20000
 .\outlook.cmd attachments --id '<message_id>'
 .\outlook.cmd download --id '<message_id>' --index 1 --out 'D:\work\report.xlsx'
+.\outlook.cmd read --id '<message_id>' --headers true
+.\outlook.cmd save-eml --id '<message_id>' --out-dir 'D:\work\exports'
 ```
+
+`read --headers true` 另外返回发送时间、邮件编号和每位收件人的邮箱地址，Windows 需要逐个解析收件人，会慢一些。`save-eml` 把整封邮件存成 `.eml` 文件（标题命名，含两种正文和本机可读的附件，合计最多 100 MiB）；邮件头按邮件信息重新生成，缺失的正文或附件列在 `errors` 中。
 
 ### 筛选、搜索和分页
 

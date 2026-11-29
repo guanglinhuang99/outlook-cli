@@ -947,6 +947,19 @@ function Run-Operation($Method, $Params) {
             $result.to = [string]$mail.To
             $result.cc = [string]$mail.CC
             $result.attachments = @(Attachment-List $mail $attachments)
+            if ($Params.headers -eq $true) {
+                $result.sent_at = Iso-Date $mail.SentOn
+                $result.internet_message_id = $null
+                try {
+                    $mailAccessor = Track ($mail.PropertyAccessor)
+                    $result.internet_message_id = [string]$mailAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x1035001F')
+                } catch { }
+                $recipients = Track ($mail.Recipients)
+                $result.recipients = @(for ($i = 1; $i -le $recipients.Count; $i++) {
+                    $info = Recipient-Info (Track ($recipients.Item($i)))
+                    if ($info) { @{ role = $info.role; name = $info.name; address = $info.address; smtp_address = $info.smtp_address } }
+                })
+            }
             return $result
         }
         'attachments' { return @{ attachments = @(Attachment-List (Get-Mail $Params.id)) } }

@@ -139,12 +139,14 @@ node bin/outlook.mjs search --folder inbox --query '项目' --limit 25
 node bin/outlook.mjs search --folder inbox --person '张三' --person-role any --limit 25
 node bin/outlook.mjs search --folder sent --query '预算' --person 'li@example.com' --person-role to --limit 25
 node bin/outlook.mjs read --id '<message_id>' --max-chars 20000
+# 需要发送时间、邮件编号和每位收件人的邮箱地址时加 --headers true（Windows 会慢一些）
+node bin/outlook.mjs read --id '<message_id>' --headers true
 
 # 正文未读完时，使用返回的 body.next_offset 继续
 node bin/outlook.mjs read --id '<message_id>' --body-offset 20000 --max-chars 20000
 ```
 
-将示例占位符替换成响应中的真实 ID。检索结果的 `next_offset` 非空时，保持原筛选条件并用 `--offset` 继续；空白页不代表检索结束。Mac 的未读筛选仅匹配本地已验证的状态。正文搜索需显式设置 `--search-body true`，并按 `fulltext.pending` / `body_search_incomplete` 处理索引状态。Mac 的正文以文本返回。
+将示例占位符替换成响应中的真实 ID。检索结果的 `next_offset` 非空时，保持原筛选条件并用 `--offset` 继续；空白页不代表检索结束。Mac 的未读筛选仅匹配本地已验证的状态。正文搜索需显式设置 `--search-body true`，并按 `fulltext.pending` / `body_search_incomplete` 处理索引状态。正文默认以文本返回，`--format html` 返回网页格式原文。
 
 ### 跨目录检索和批量读取
 
@@ -215,9 +217,10 @@ node bin/outlook.mjs attachments --id '<message_id>'
 node bin/outlook.mjs download --id '<message_id>' --index 1 --out './report.xlsx'
 node bin/outlook.mjs download-all --id '<message_id>' --out-dir './downloads'
 node bin/outlook.mjs attachment-text --id '<message_id>' --index 1 --max-chars 8000
+node bin/outlook.mjs save-eml --id '<message_id>' --out-dir './exports'
 ```
 
-附件序号从 1 开始。下载自动分块并校验 SHA-256，拒绝覆盖已有文件。只支持可读取的普通文件附件；Mac 附件列表可能不完整，列表为空不证明原邮件没有附件。
+`save-eml` 把整封邮件存成 `.eml` 文件，任何邮件程序都能打开，可交给其他程序处理或存档。文件按邮件标题命名，包含发件人、收件人、发送时间、文本和网页两种正文，以及本机能读到的附件（合计最多 100 MiB）。Outlook 不保留可读取的原始邮件，所以邮件头是按邮件信息重新生成的；正文或附件不在本机时照样保存，并在 `errors` 里列出缺了什么。附件序号从 1 开始。下载自动分块并校验 SHA-256，拒绝覆盖已有文件。只支持可读取的普通文件附件；Mac 附件列表可能不完整，列表为空不证明原邮件没有附件。
 
 ### 管理后台服务
 

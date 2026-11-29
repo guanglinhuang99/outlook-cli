@@ -230,3 +230,24 @@ test('a chunked local-file attachment download parses the attachment once per fi
   await bridge.call('read_attachment', validateCall('read_attachment', { id: message.id, index: 1, chunk_bytes: 1048576, byte_offset: 1048576 }));
   assert.equal(reads, 4, 'a chunk after the file changed reused old bytes');
 });
+
+test('local-file read returns recipient addresses and sent time only when headers are requested', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'outlook-offline-headers-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'fixture.ost');
+  await writeFile(filename, 'fixture');
+  const bridge = new LocalFileBridge({ files: [filename], run: async args => {
+    if (args.includes('--message')) return JSON.stringify({ sender_name: 'A', sender_email: 'a@example.invalid', submitted: '2026-10-22 00:59:00.000',
+      recipients: [{ kind: 'to', name: '张三', email: 'zhang@example.invalid' }, { kind: 'bcc', name: 'Hidden', email: 'h@example.invalid' }],
+      body: 'hi', body_format: 'plain', body_truncated: false, attachments: [] });
+    if (args[2]?.includes('FROM folders')) return JSON.stringify([{ nid: 1, parent_nid: null, name: 'Root', path: '' }, { nid: 2, parent_nid: 1, name: 'Inbox', path: '/IPM_SUBTREE/Inbox', is_search_folder: false }]);
+    return JSON.stringify([{ nid: 11, subject: 'hello', sender_name: 'A', sender_email: 'a@example.invalid', has_attachments: false, total: 1, delivered: '2026-10-22 01:00:00' }]);
+  } });
+  t.after(() => bridge.close());
+  const { messages: [message] } = await bridge.call('messages', validateCall('messages', { limit: 1 }));
+  const plain = await bridge.call('read', validateCall('read', { id: message.id }));
+  assert.equal(plain.recipients, undefined);
+  const full = await bridge.call('read', validateCall('read', { id: message.id, headers: true }));
+  assert.deepEqual(full.recipients, [{ role: 'to', name: '张三', address: 'zhang@example.invalid', smtp_address: 'zhang@example.invalid' }]);
+  assert.match(full.sent_at, /^2026-10-22T00:59:00/);
+});

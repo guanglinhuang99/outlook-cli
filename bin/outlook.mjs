@@ -59,7 +59,7 @@ async function workflowArguments(args) {
 
 async function attachmentCommand(command, args) {
   const options = { id: { type: 'string' }, backend: { type: 'string' } };
-  if (command === 'download-all') options['out-dir'] = { type: 'string' };
+  if (command === 'download-all' || command === 'save-eml') options['out-dir'] = { type: 'string' };
   else {
     options.index = { type: 'string' };
     options['max-chars'] = { type: 'string' };
@@ -71,6 +71,10 @@ async function attachmentCommand(command, args) {
   if (command === 'download-all') {
     if (!values['out-dir']) throw new Error('download-all requires --out-dir');
     return workflows.downloadAllAttachments({ id, backend, out_dir: values['out-dir'] }, service);
+  }
+  if (command === 'save-eml') {
+    if (!values['out-dir']) throw new Error('save-eml requires --out-dir');
+    return workflows.exportEml({ id, backend, out_dir: values['out-dir'] }, service);
   }
   const { index } = validateCall('read_attachment', { id, backend, index: Number(values.index) });
   const maximum = values['max-chars'] === undefined ? {} : { max_chars: Number(values['max-chars']) };
@@ -104,7 +108,7 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local today [--folder inbox|sent] [--limit 25] [--date YYYY-MM-DD]
   outlook-local search [--query text] [--person name-or-email] [--person-role any|sender|to|cc]
                        [--search-body true] [--com-body-mode auto|direct|indexed] [--scan-limit 500]
-  outlook-local read --id <message-id> [--max-chars 20000] [--body-offset 0]
+  outlook-local read --id <message-id> [--max-chars 20000] [--body-offset 0] [--headers true]
   outlook-local context-bundle [--folder inbox|sent|all|<id>] [--from-date YYYY-MM-DD] [--to-date YYYY-MM-DD]
                                [--query text] [--unread true] [--mode metadata|context] [--cursor <cursor>]
   outlook-local today-bundle [--folder inbox|sent|all|<id>] [--date YYYY-MM-DD] [--mode context|metadata]
@@ -112,6 +116,7 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local attachments --id <message-id>
   outlook-local download --id <message-id> --index 1 --out <file>
   outlook-local download-all --id <message-id> --out-dir <directory>
+  outlook-local save-eml --id <message-id> --out-dir <directory>   Save the message as a .eml file
   outlook-local attachment-text --id <message-id> --index 1 [--max-chars N]
   outlook-local conversation | delta-bundle | task-bundle [--json '<JSON object>' | --json-file <file|->]
   outlook-local knowledge status|sync|search|read|source|export|bundle [--json '<JSON object>' | --json-file <file|->]
@@ -223,7 +228,7 @@ async function main() {
     return print(await start());
   }
   if (command === 'status') return print(await request('/status'));
-  if (command === 'download-all' || command === 'attachment-text') return print(await attachmentCommand(command, args));
+  if (command === 'download-all' || command === 'save-eml' || command === 'attachment-text') return print(await attachmentCommand(command, args));
   if (['conversation', 'delta-bundle', 'task-bundle'].includes(command)) {
     const { runReadParity } = await import('../src/read-parity.mjs');
     return print(await runReadParity(command, await workflowArguments(args), { call: callFull, stateDir: path.join(runtimeDir, 'read-parity') }));
@@ -286,7 +291,7 @@ async function main() {
   }
   const parsed = parseArgs({ args, options: Object.fromEntries([
     'backend', 'folder', 'limit', 'offset', 'unread', 'after', 'before', 'date', 'scan-limit', 'query', 'person', 'person-role', 'search-body', 'com-body-mode', 'id', 'format', 'body-offset', 'max-chars', 'index', 'max-bytes', 'byte-offset', 'chunk-bytes', 'out', 'json',
-    'mode', 'from-date', 'to-date', 'cursor', 'field', 'include-subfolders', 'has-cached-attachments', 'text-budget-chars', 'detail'
+    'mode', 'from-date', 'to-date', 'cursor', 'field', 'include-subfolders', 'has-cached-attachments', 'text-budget-chars', 'detail', 'headers'
   ].map(key => [key, { type: 'string', multiple: key === 'id' && operation === 'messages_bundle' }])), strict: true, allowPositionals: false });
   const values = { ...parsed.values };
   const outputPath = values.out;
@@ -304,7 +309,7 @@ async function main() {
     for (const [key, value] of Object.entries(values)) {
       const name = key.replaceAll('-', '_');
       if (name === 'id' && operation === 'messages_bundle') params.ids = value;
-      else if (['unread', 'search_body', 'include_subfolders', 'has_cached_attachments'].includes(name)) {
+      else if (['unread', 'search_body', 'include_subfolders', 'has_cached_attachments', 'headers'].includes(name)) {
         if (!['true', 'false'].includes(value)) throw new Error(`--${key} requires true or false`);
         params[name] = value === 'true';
       } else if (['limit', 'offset', 'scan_limit', 'body_offset', 'max_chars', 'index', 'max_bytes', 'byte_offset', 'chunk_bytes', 'text_budget_chars'].includes(name)) params[name] = Number(value);

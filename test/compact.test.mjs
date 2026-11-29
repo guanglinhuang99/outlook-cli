@@ -71,3 +71,12 @@ test('the compact view keeps the background update notice', () => {
   assert.equal(compact.cache_refresh, 'updating');
   assert.deepEqual(compact.warnings, [warning]);
 });
+
+test('read with headers keeps sent time, message ID and recipient addresses in the compact view', () => {
+  const compact = compactResult('read', { id: 'm', subject: 's', sent_at: '2026-10-22T00:59:00.000Z',
+    internet_message_id: '<a@b>', recipients: [{ role: 'to', name: '张三', address: '/o=ex', smtp_address: 'z@example.invalid' }] });
+  assert.equal(compact.sent_at, '2026-10-22T00:59:00.000Z');
+  assert.equal(compact.internet_message_id, '<a@b>');
+  assert.deepEqual(compact.recipients, [{ role: 'to', name: '张三', address: 'z@example.invalid' }]);
+  assert.equal(compactResult('read', { id: 'm', sent_at: 'x' }).sent_at, undefined);
+});

@@ -45,6 +45,23 @@ class CommonWorkerTests(unittest.TestCase):
         self.assertIsNone(result['to'])
         self.assertEqual(result['participants']['to'][0]['name'], '中文姓名')
 
+    def test_read_headers_list_only_verified_recipients_with_addresses(self):
+        identifier = self.fixture.ids[0]
+        membership = self.fixture.scope['messages'][identifier]
+        membership.update(participants={'to': [{'name': '中文姓名', 'address': 'person@example.test'}],
+                                        'cc': [{'name': 'Unverified', 'address': 'cc@example.test'}]},
+                          participants_status={'to': 'verified', 'cc': 'partial'})
+        self.fixture.refresh()
+        plain = self.reader.perform('read', {'id': self.message_id(identifier), 'headers': False})
+        self.assertNotIn('recipients', plain)
+        result = self.reader.perform('read', {'id': self.message_id(identifier), 'headers': True})
+        self.assertEqual(result['recipients'], [{'role': 'to', 'name': '中文姓名', 'address': 'person@example.test',
+                                                 'smtp_address': 'person@example.test'}])
+        self.assertIn('sent_at', result)
+        self.assertIn('internet_message_id', result)
+        with self.assertRaises(common.MailError):
+            self.reader.perform('read', {'id': self.message_id(identifier), 'headers': 'yes'})
+
     def test_public_results_do_not_mutate_shared_snapshot(self):
         identifier = self.fixture.ids[0]
         self.fixture.scope['messages'][identifier].update(
