@@ -13,6 +13,7 @@ class PythonVersionTests(unittest.TestCase):
         message = python_version.unsupported_message((3, 9, 6))
         self.assertIn("Python 3.11+ is required, but this is Python 3.9", message)
         self.assertIn("OUTLOOK_MAC_PYTHON", message)
+        self.assertIn("brew install python", message)
 
     def test_old_interpreter_answers_every_request_with_an_explicit_error(self):
         stdin = io.StringIO('{"id":1,"method":"health","params":{}}\nnot json\n{"id":7}\n')

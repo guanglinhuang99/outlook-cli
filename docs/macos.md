@@ -1,10 +1,10 @@
 # macOS Outlook 只读读取器
 
-共享 Node 入口根据平台选择后端。Mac 使用 Python 标准库解析 Outlook 的 HxStore 缓存和 Osa 日志中的目录关系；不会启动 Outlook，不会修改邮件、已读状态或附件。邮件同步仍由 Outlook 负责。该格式并非微软公开稳定 API，其他 Outlook 版本的缓存布局可能不兼容。
+共享 Node 入口根据平台选择后端。Mac 使用 Python 标准库解析 Outlook 的 HxStore 缓存和 Osa 日志中的目录关系，不会修改邮件、已读状态或附件。邮件同步仍由 Outlook 负责：每次查询时若 Outlook 没在运行，服务会在后台隐藏打开它（同一次启动两分钟内不重复打开），并在结果里返回 `outlook_connection` 和 `OUTLOOK_STARTED` 提示，说明关闭期间到达的邮件要等几分钟才会出现。设置 `OUTLOOK_AUTO_START=0` 不自动打开，结果改为 `OUTLOOK_NOT_RUNNING` 提示。该格式并非微软公开稳定 API，其他 Outlook 版本的缓存布局可能不兼容。
 
 ## 安装与接入
 
-需要 Node.js 22+ 和 Python 3.11+。在源码目录执行：
+一条命令安装见 [README](../README.md#macos一条命令安装)（`install-mac.sh`）。需要 Node.js 22+ 和 Python 3.11+；服务会自动找到 PATH 和 Homebrew、python.org 默认位置里的 3.11 及以上版本，也可用 `OUTLOOK_MAC_PYTHON` 指定。手动安装在源码目录执行：
 
 ```sh
 npm ci --ignore-scripts
@@ -45,10 +45,10 @@ node bin/outlook.mjs mcp-config
 | 环境变量 | 默认值 / 用途 |
 |---|---|
 | `OUTLOOK_LOCAL_BACKEND` | `auto`；Mac 选择 `mac-cache`，`local` 也是它的别名 |
-| `OUTLOOK_MAC_PYTHON` | `python3`；可设为 Python 可执行文件绝对路径 |
+| `OUTLOOK_MAC_PYTHON` | 自动查找 3.11 及以上的 Python；可设为 Python 可执行文件绝对路径 |
 | `OUTLOOK_MAC_PROFILE` | 自动发现唯一的 HxStore profile；多个 profile 时要求显式指定绝对目录或 `~/` 路径 |
 | `OUTLOOK_MAC_STATE_DIR` | `~/Library/Caches/outlook-cli/mac-cache`；共享服务的 Python 索引、正文快照、附件导出 |
-| `OUTLOOK_MAC_FOLDER_SCOPE` | `inbox-sent`；共享服务可用 `account` 纳入有明确目录证据的账户和联机存档树。使用独立服务和缓存目录 |
+| `OUTLOOK_AUTO_START` | `1`；Outlook 没开时在后台打开。`0` 只提示不打开 |
 | `OUTLOOK_LOCAL_STATE_DIR` | `~/Library/Caches/outlook-cli/service`；Node 服务令牌、日志 |
 | `OUTLOOK_LOCAL_PORT` | `17379`；同机多实例应各用不同状态目录和端口 |
 
@@ -56,7 +56,7 @@ node bin/outlook.mjs mcp-config
 
 ## 目录与时间口径
 
-- 默认公开目录证据确认的收件箱、已发送和已知子目录，排除已删除及其子目录。显式启用 `account` 后，共享服务也公开能沿父链追溯到已验证邮箱或存档根的目录，包括有证据的草稿、已删除、垃圾邮件及自建目录。目录存在只证明可浏览本地记录，缺少对应邮件缓存时列表为空。归属不明及冲突记录均排除。旧快照 ID 仍需通过最新目录范围校验。
+- 公开能沿父链追溯到已验证邮箱或联机存档根的目录，包括草稿、已删除、垃圾邮件、发件箱及自建目录；找不到邮箱根时仍公开已确认的收件箱、已发送及子目录。已删除、垃圾邮件及其子目录标为 `explicit_only`：`all`、按账户查询和不指定目录的搜索都跳过它们，用 `--folder deleted` / `junk` 或目录 ID 显式查询。目录存在只证明可浏览本地记录，缺少对应邮件缓存时列表为空。归属不明及冲突记录均排除。旧快照 ID 仍需通过最新目录范围校验。
 - 主读取日志尚无对应邮件时，完整的 Osa `GetNotification` 新邮件通知可补充目录证据。只有通知里的邮件头与数据身份一致、本地缓存的 EntryID 和 InternetMessageId 均匹配，且通过发送时间和目录校验时，才公开该邮件。已有删除或目录归属冲突的通知记录会使这份补充证据失效。
 - `stores` 返回缓存账户分组；用 `root_id` 调用 `folders` 获取各目录根，再逐级读取子目录。以 `is_inbox`、`is_sent` 和 `folder_type` 识别目录。部分目录名被 Outlook 脱敏为 `pii:`。
 - `inbox` / `sent` 仅在能唯一确定缓存账户时使用。判断包含根目录和全部已知子目录；多个账户有缓存时返回 `FOLDER_AMBIGUOUS`，应选择显式文件夹 ID。
@@ -106,13 +106,13 @@ HxStore 的 LZ4 解压改用批量复制，保留重叠复制语义、CRC 和边
 
 列表中的 `body_status: "deferred"` 表示尚未验证正文内容，不表示缺失；状态摘要中的 `deferred_bodies` 也是索引生成时的待读取数量。首次读取从私有容器按位置校验目标数据块、帧哈希和邮件归属，再生成正文和纯文本快照；外部正文文件则校验索引时记录的指纹，若外部文件已变化，重新检索/刷新后再读取。已成功保存的正文继续使用快照校验，后续分页无需重新解析整封邮件。
 
-共享 `read` 返回从缓存 HTML 提取的纯文本，处理中文编码；不渲染 HTML 或访问远程资源。正文分页单位与 Windows 一致，为 UTF-16 字符，跟随 `body.next_offset` 拼接。Mac 尚不能验证的功能会报错：
+共享 `read` 默认返回从缓存 HTML 提取的纯文本，处理中文编码；`format: "html"` 原样返回缓存的 HTML，不渲染、不访问远程资源。两种格式的分页单位都与 Windows 一致，为 UTF-16 字符，跟随 `body.next_offset` 拼接。特殊情况：
 
 | 参数 | 错误 |
 |---|---|
 | `search_body: true` | 启用本地正文索引；缺失或 pending 通过 `fulltext` 和 `body_search_incomplete` 明确返回 |
-| `format: "html"` | `UNSUPPORTED_FORMAT` |
-| 已删除、草稿、垃圾邮件、发件箱 | 默认范围返回 `SCOPE_DENIED`。账户范围缺少相应目录证据时返回 `FOLDER_UNAVAILABLE` |
+| 正文未缓存 | 两种格式都返回 `available: false` 和原因 |
+| 草稿、已删除、垃圾邮件、发件箱别名 | 本地记录认不出该目录时返回 `FOLDER_UNAVAILABLE`，可用 `folders` 找到目录 ID |
 
 未验证的已读状态、收件人等字段为 null。附件列表只包含识别到的记录，完整结果中为 `attachments_complete: false`；不能由列表为空推断原邮件无附件。读取前核对附件指纹，按需复制到服务自己的导出目录，分块返回 base64 与整文件 SHA-256。私有附件导出最多保留 64 个文件、总计 512 MiB，淘汰后可重新从仍有效的原始缓存读取。CLI `download` 校验大小和哈希，使用独占创建拒绝覆盖，单附件上限 10 MiB。
 
@@ -152,7 +152,7 @@ Mac 原生 MCP 新增 `outlook_local_digest`，合并搜索和正文读取，供
 {"from_date":"2026-10-15","to_date":"2026-10-21","limit":25,"body_max_chars":12000}
 ```
 
-日期按新加坡时区的接收时间，两端日期包含整天；默认范围为收件箱、已发送及其已知子目录，排除已删除。也支持 search 的关键词、人员和文件夹筛选。需要立刻检查新邮件时先调用 `outlook_local_refresh`，否则沿用默认 300 秒刷新周期。
+日期按新加坡时区的接收时间，两端日期包含整天；不指定目录时覆盖已验证的全部目录，跳过已删除和垃圾邮件。也支持 search 的关键词、人员和文件夹筛选。需要立刻检查新邮件时先调用 `outlook_local_refresh`，否则沿用默认 300 秒刷新周期。
 
 返回 `items` 为精简邮件信息，保留中文主题、人员及其验证状态、接收时间、目录、附件名称与正文状态。正文置于 `bodies` 字典，邮件用 `body.content_id` 引用；只有完整纯文本哈希一致且返回内容一致时才合并。每封邮件的 ID、日期、人员仍独立保留，不按主题合并，也不自动删掉引用或转发正文。`body.truncated` 表示截断，`body.status` / `diagnosis` 区分缺失和未关联；有缓存的空正文与缺失正文不同。附件只列出，内容仍按需另读。详细解析证据可用原有 `read` 查询。
 

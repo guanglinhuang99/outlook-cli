@@ -9,7 +9,7 @@ Windows 和 macOS Outlook 的本机只读服务共用 **CLI、MCP stdio、MCP St
 | 平台 | 默认后端 | 日期筛选依据 | 目录范围 |
 |---|---|---|---|
 | Windows | 经典 Outlook COM，默认按需启动；启动失败时提示并尝试本地 OST/PST | `received_at` | 原有 Outlook / 文件后端范围 |
-| macOS | `mac-cache`，只读本地 HxStore 和 Osa 目录证据 | `received_at`（已验证的 `LastDeliveryTime`） | 默认覆盖已确认的收件箱、已发送及其已知子目录，可显式开启 `account` 范围 |
+| macOS | `mac-cache`，只读本地 HxStore 和 Osa 目录证据 | `received_at`（已验证的 `LastDeliveryTime`） | 本地记录能认出的邮箱和联机存档目录；已删除和垃圾邮件需显式选择 |
 
 ### Mac 从源码使用
 

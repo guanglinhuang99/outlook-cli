@@ -99,7 +99,7 @@ def _tool(name: str, description: str, properties: Mapping[str, dict[str, Any]],
 
 _SEARCH_PROPERTIES = {
     "query": _string(
-        "Text to search for in Inbox and all descendants, Sent Items and its known descendants; Deleted is excluded. Empty searches the scoped mailbox.",
+        "Text to search for. Without folder_id, searches every verified folder except Deleted Items and Junk Email. Empty searches the scoped mailbox.",
         max_length=MAX_QUERY_LENGTH,
     ),
     "person": _string("Optional literal name or email substring in verified sender/to/cc metadata; combined with query using AND. Missing participant evidence is reported, never guessed.", max_length=500),
@@ -115,7 +115,7 @@ _SEARCH_PROPERTIES = {
         max_length=MAX_DATE_LENGTH,
     ),
     "folder_id": _string(
-        "Optional folder identifier within Inbox/Sent Items and their known descendants; Deleted is excluded.",
+        "Optional folder identifier from outlook_local_folders. Select Deleted Items or Junk Email here to search them.",
         max_length=MAX_ID_LENGTH,
     ),
     "include_subfolders": _boolean("Include descendants of folder_id.", default=True),
@@ -127,18 +127,18 @@ _SEARCH_PROPERTIES = {
 TOOL_SCHEMAS = (
     _tool(
         "outlook_local_status",
-        "Return status for the read-only snapshot of Inbox and all descendants, Sent Items and its known descendants; Deleted is excluded. Cache may be incomplete; dates are received dates in Asia/Singapore.",
+        "Return status for the read-only snapshot of verified mailbox and online archive folders. Cache may be incomplete; dates are received dates in Asia/Singapore.",
         {},
     ),
     _tool(
         "outlook_local_folders",
-        "List Inbox and all descendants, Sent Items and its known descendants present in the local snapshot; Deleted is excluded. Cache may be incomplete.",
+        "List verified mailbox and online archive folders present in the local snapshot. explicit_only marks Deleted Items, Junk Email and their descendants, which are searched only when selected. Cache may be incomplete.",
         {},
         local_cache=True,
     ),
     _tool(
         "outlook_local_refresh",
-        "Refresh the read-only snapshot for Inbox and all descendants, Sent Items and its known descendants; Deleted is excluded. Cache may be incomplete; from_date is a received date in Asia/Singapore.",
+        "Refresh the read-only snapshot of verified mailbox and online archive folders. Cache may be incomplete; from_date is a received date in Asia/Singapore.",
         {
             "from_date": _string(
                 "Optional inclusive received date in YYYY-MM-DD form, interpreted in Asia/Singapore.",
@@ -149,13 +149,13 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_search",
-        "Search messages only in Inbox and all descendants, Sent Items and its known descendants; Deleted is excluded. Cache may be incomplete; date filters use the received date in Asia/Singapore and to_date is inclusive.",
+        "Search locally cached messages. Without folder_id, Deleted Items and Junk Email are skipped. Cache may be incomplete; date filters use the received date in Asia/Singapore and to_date is inclusive.",
         _SEARCH_PROPERTIES,
         local_cache=True,
     ),
     _tool(
         "outlook_local_today",
-        "List today's locally cached mail metadata from Inbox/Sent Items and known descendants; Deleted is excluded. Today uses verified last delivery time in Asia/Singapore. Missing receipt times are excluded and counted. Returns IDs, subjects, previews and body status; use read or messages_bundle for bodies. Cache may be incomplete. A cursor keeps the first page's date across midnight.",
+        "List today's locally cached mail metadata. Without folder_id, Deleted Items and Junk Email are skipped. Today uses verified last delivery time in Asia/Singapore. Missing receipt times are excluded and counted. Returns IDs, subjects, previews and body status; use read or messages_bundle for bodies. Cache may be incomplete. A cursor keeps the first page's date across midnight.",
         {
             "folder_id": _SEARCH_PROPERTIES["folder_id"],
             "include_subfolders": _SEARCH_PROPERTIES["include_subfolders"],
@@ -166,7 +166,7 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_read",
-        "Read one message from Inbox/Sent Items or a known descendant folder; Deleted is excluded. Cache may be incomplete; snapshot pins a stable read.",
+        "Read one message from a verified folder. Cache may be incomplete; snapshot pins a stable read.",
         {
             "id": _string("Message identifier.", max_length=MAX_ID_LENGTH),
             "snapshot": _string("Optional snapshot identifier for a stable read.", max_length=MAX_SNAPSHOT_LENGTH),
@@ -177,7 +177,7 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_digest",
-        "Read compact summary material from the verified Inbox/Sent scope, filtered by received date. "
+        "Read compact summary material from verified folders, filtered by received date. Without folder_id, Deleted Items and Junk Email are skipped. "
         "This does not generate an AI summary. Follow every next_cursor and collect page_ids; only after "
         "all pages succeed may the caller compare IDs with its previous run for removals. Each changed item "
         "has a version; reuse a saved summary only for unchanged versions. Bodies are deduplicated using "
@@ -203,7 +203,7 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_messages_bundle",
-        "Read a bounded bundle of messages from Inbox/Sent Items and known descendant folders; Deleted is excluded. Cache may be incomplete; snapshot pins a stable read for the bundle.",
+        "Read a bounded bundle of messages from verified folders. Cache may be incomplete; snapshot pins a stable read for the bundle.",
         {
             "ids": {
                 "type": "array",
@@ -221,7 +221,7 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_attachments",
-        "List attachments for one message from Inbox/Sent Items or a known descendant folder; Deleted is excluded. Cache may be incomplete; snapshot pins a stable read.",
+        "List attachments for one message from a verified folder. Cache may be incomplete; snapshot pins a stable read.",
         {
             "id": _string("Message identifier.", max_length=MAX_ID_LENGTH),
             "snapshot": _string("Optional snapshot identifier for a stable read.", max_length=MAX_SNAPSHOT_LENGTH),
@@ -231,7 +231,7 @@ TOOL_SCHEMAS = (
     ),
     _tool(
         "outlook_local_attachment",
-        "Copy one cached attachment from a message in Inbox/Sent Items or a known descendant folder into this MCP server's own exports directory and return its local path. Deleted is excluded and the caller cannot choose its destination path. Cache may be incomplete; snapshot pins a stable read.",
+        "Copy one cached attachment from a message in a verified folder into this MCP server's own exports directory and return its local path. The caller cannot choose its destination path. Cache may be incomplete; snapshot pins a stable read.",
         {
             "id": _string("Message identifier.", max_length=MAX_ID_LENGTH),
             "attachment_id": _string("Attachment identifier.", max_length=MAX_ID_LENGTH),

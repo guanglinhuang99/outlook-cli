@@ -130,8 +130,9 @@ local never starts Outlook. auto reports explicit warnings when falling back to 
 Startup timeouts do not auto-fallback; check Outlook prompts or explicitly select local.
 Both platforms filter by received_at; macOS uses verified LastDeliveryTime.
 On macOS, Python 3.11+ is required. Unread filters use verified local state.
-Set OUTLOOK_MAC_FOLDER_SCOPE=account and separate service/cache directories
-to opt in to verified account and archive folder trees. HTML is unsupported.
+macOS reads every verified mailbox and archive folder; Deleted and Junk only
+when selected. If Outlook is closed it is opened in the background
+(OUTLOOK_AUTO_START=0 disables it). --format html returns the cached HTML.
 The context-bundle, today-bundle and messages-bundle commands support Windows and macOS. By default, folder queries include descendants;
 use --include-subfolders false to query the selected roots or folder only.
 Metadata mode allows 100 results per page. Context mode reads bodies
@@ -250,7 +251,12 @@ async function main() {
       call: callFull, stateDir: path.join(runtimeDir, 'semantic')
     }));
   }
-  if (command === 'mcp-config') return print({ mcpServers: { 'outlook-local': { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp'], env: { OUTLOOK_LOCAL_STATE_DIR: runtimeDir } } } });
+  if (command === 'mcp-config') {
+    // The MCP client may start the service itself, so carry the settings it was started with.
+    const carried = Object.fromEntries(['OUTLOOK_MAC_PROFILE', 'OUTLOOK_MAC_PYTHON', 'OUTLOOK_MAC_STATE_DIR', 'OUTLOOK_AUTO_START']
+      .filter(name => process.env[name]).map(name => [name, process.env[name]]));
+    return print({ mcpServers: { 'outlook-local': { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp'], env: { OUTLOOK_LOCAL_STATE_DIR: runtimeDir, ...carried } } } });
+  }
   if (command === 'serve') {
     const { startService } = await import('../src/service.mjs');
     const service = await startService();

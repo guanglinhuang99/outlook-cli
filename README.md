@@ -4,7 +4,7 @@
 
 **只读。** Outlook 负责登录和同步，本工具只读取本机已同步的邮件，不标记已读、不移动、不发送，也不连接任何云端邮件接口。本地附件与语义检索在本机处理。[Apple Mail 迁移对照和配置](docs/applemail-migration.md)
 
-> **v0.3.0** 支持 Windows 和 macOS。Windows 可下载安装包，macOS 从源码安装。
+> **v0.3.0** 支持 Windows 和 macOS。Windows 可下载安装包，macOS 运行一条安装命令。
 
 ## 项目背景
 
@@ -12,7 +12,7 @@
 
 项目最初在 Windows 上通过经典 Outlook COM 和本地 OST/PST 文件读取邮件，后来增加 macOS Outlook 缓存读取器，并统一 CLI 与 MCP 接口。Agent 使用同一套工具，服务根据操作系统选择读取方式。
 
-Mac 读取器重点解决中文主题解码、邮件与正文和附件的准确关联，以及收件箱、已发送与子目录的范围识别。无法可靠关联的内容会明确报告缺失或未关联，不按相似主题猜测正文。
+Mac 读取器重点解决中文主题解码、邮件与正文和附件的准确关联，以及各文件夹的归属识别。无法可靠关联的内容会明确报告缺失或未关联，不按相似主题猜测正文。
 
 ```text
 Codex / 其他 Agent / 命令行
@@ -30,11 +30,11 @@ Codex / 其他 Agent / 命令行
 
 | 项目 | Windows | macOS |
 |---|---|---|
-| 读取来源 | 经典 Outlook COM，默认按需启动；启动失败时明确提示并尝试本地 OST/PST | Outlook 已同步到本机的 HxStore 缓存 |
-| 文件夹 | 原有 COM / OST/PST 后端可见目录 | 已确认的收件箱、已发送及其全部已知子目录 |
-| 已删除邮件 | 原有后端支持；需要时显式选择目录 | 排除已删除及其子目录、归属不明邮件 |
+| 读取来源 | 经典 Outlook COM，默认按需启动；启动失败时明确提示并尝试本地 OST/PST | Outlook 已同步到本机的 HxStore 缓存；Outlook 没开时在后台自动打开并提示结果可能不是最新 |
+| 文件夹 | 原有 COM / OST/PST 后端可见目录 | 本地记录能认出的全部邮箱和联机存档目录，包括草稿、垃圾邮件、发件箱和自建目录 |
+| 已删除邮件 | 原有后端支持；需要时显式选择目录 | 需要时显式选择目录；`all` 和不指定目录的搜索跳过已删除和垃圾邮件。归属不明的邮件不返回 |
 | 日期筛选 | 接收时间 `received_at` | 接收时间 `received_at`（验证后的 `LastDeliveryTime`） |
-| 正文 | 分页文本读取，视后端支持 HTML | 中文文本提取与分页，缺失状态明确返回 |
+| 正文 | 分页文本读取，视后端支持 HTML | 中文文本提取与分页，`--format html` 返回缓存的 HTML 原文；缺失状态明确返回 |
 | 搜索 | 主题、发件人，可选正文 | 主题、发件人，可选本地完整正文 |
 | 跨目录与批量读取 | 按文件夹读取当前邮件，支持收件箱和已发送一起查 | 从本机缓存快照查询和批量读取 |
 | 附件 | 普通文件附件，单个最大 10 MiB | 可可靠关联的缓存附件，单个最大 10 MiB |
@@ -47,9 +47,17 @@ Codex / 其他 Agent / 命令行
 
 **按默认用户目录安装和使用，无需管理员权限。** Windows 安装包使用当前用户目录和专用 Node.js；macOS 源码应放在自己的用户目录，无需 `sudo`。Mac 首次安装 Node.js、Python 是否需要管理员密码取决于所选安装方式。Windows COM 服务应与 Outlook 使用同一用户和权限级别，建议均以普通用户运行；企业电脑的访问、下载和脚本策略仍需遵循。
 
-### macOS：从源码安装
+### macOS：一条命令安装
 
-准备：Git、Node.js **22+**、Python **3.11+**，以及已经登录并同步邮件的 Outlook。Python 读取器使用标准库，无需额外安装 pip 依赖。
+准备：Node.js **22+**、Python **3.11+**（macOS 自带的 3.9 不够，可用 `brew install python` 安装），以及已经登录并同步邮件的 Outlook。在终端运行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guanglinhuang99/outlook-cli/main/install-mac.sh | sh
+```
+
+脚本把项目放到 `~/outlook-cli`（可用 `OUTLOOK_CLI_DIR` 改），检查 Node.js、Python 和 Outlook，安装依赖，启动服务并确认能读到邮箱，最后生成 `mcp-config.local.json` 并验证 MCP 接入。缺什么会直接说明怎么补。已克隆源码时，在项目目录运行 `sh install-mac.sh` 效果相同；重复运行可用于更新依赖和重新检查。
+
+服务会自动找到本机 3.11 及以上的 Python，包括 Homebrew 安装在默认路径之外的版本；也可用 `OUTLOOK_MAC_PYTHON` 指定。手动安装：
 
 ```sh
 git clone --branch main https://github.com/guanglinhuang99/outlook-cli.git
@@ -188,9 +196,9 @@ Mac 原生 `outlook_local_search` 的 JSON 参数：
 
 已安装 Mac 原生 MCP 的 agent 可优先用 `outlook_local_digest` 读取日报/周报材料：精简邮件字段、按完整正文哈希去重，并用内容版本只返回变化的邮件。它保留缺失、截断、人员验证状态和每封邮件的独立身份；不自动生成 AI 摘要。调用和增量检查方法见 [Mac 精简读取说明](docs/macos.md#周报日报的精简读取)。共享 Node/Windows 工具接口不变。
 
-Mac 原生 MCP 使用 `outlook_local_search`，例如 `{"query":"预算","field":"all","search_body":true,"person":"张三","person_role":"any","from_date":"2026-10-01","limit":20}`。不指定 `folder_id` 时覆盖已验证的收件箱、已发送及子目录；指定后默认含子目录。原生分页使用 `next_cursor`，共享 CLI/MCP 使用 `next_offset`。原生 `complete` 仍表示分页是否结束；正文索引状态单独看 `body_search_incomplete` 和 `fulltext`，pending 大于 0 时先重复第一页。
+Mac 原生 MCP 使用 `outlook_local_search`，例如 `{"query":"预算","field":"all","search_body":true,"person":"张三","person_role":"any","from_date":"2026-10-01","limit":20}`。不指定 `folder_id` 时覆盖已验证的全部目录，跳过已删除和垃圾邮件；指定后默认含子目录。原生分页使用 `next_cursor`，共享 CLI/MCP 使用 `next_offset`。原生 `complete` 仍表示分页是否结束；正文索引状态单独看 `body_search_incomplete` 和 `fulltext`，pending 大于 0 时先重复第一页。
 
-Mac 默认公开已确认的收件箱和已发送目录树。共享服务可以显式启用 `account` 范围，纳入有证据的账户和联机存档目录。目录名可能被 Outlook 脱敏。邮件 ID 属于具体后端和缓存快照，失效时重新检索获取。
+Mac 公开本地记录能认出的邮箱和联机存档目录；已删除和垃圾邮件只在显式选择时查询。个别目录在本地记录里认不出类型时，`--folder drafts` 等别名返回 `FOLDER_UNAVAILABLE`，可用 `folders` 找到目录 ID 后查询。目录名可能被 Outlook 脱敏。邮件 ID 属于具体后端和缓存快照，失效时重新检索获取。
 
 ### 复制邮件为 MSG 文件（Windows）
 
@@ -304,7 +312,8 @@ codex mcp list
 | Mac profile 不唯一 | 设置 `OUTLOOK_MAC_PROFILE` 后重新启动服务 |
 | `FOLDER_AMBIGUOUS` | 通过 `stores` → `folders` 获取明确目录 ID |
 | 正文或附件缺失 | 检查返回的状态和诊断，确认 Outlook 已同步；不要把缺失当成空内容 |
-| Mac 返回 `UNSUPPORTED_FORMAT` | 移除 `format: html`，使用默认文本格式 |
+| Mac 返回 `PYTHON_VERSION_UNSUPPORTED` | 安装 Python 3.11+（`brew install python`）后执行 `restart` |
+| Mac 结果带 `OUTLOOK_STARTED` / `OUTLOOK_NOT_RUNNING` | Outlook 之前没开，最新邮件可能还没同步；等几分钟再查，或打开 Outlook |
 | Windows COM 不可用 | 检查经典 Outlook 和服务的登录会话，或使用已配置的本地 OST/PST |
 | Agent 连接失败 | 确认服务已启动，配置中的绝对路径和状态目录一致 |
 

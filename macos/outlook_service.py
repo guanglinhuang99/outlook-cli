@@ -20,8 +20,9 @@ import uuid
 import outlook_local as core
 from osa_scope import LogParseCache
 from fulltext_index import FullTextIndex
+from outlook_app import OutlookApp
 
-VIEW_VERSION = 8
+VIEW_VERSION = 9
 RETAINED_VIEWS = 3
 MAX_EXPORT_FILES = 64
 MAX_EXPORT_BYTES = 512 * 1024**2
@@ -34,19 +35,20 @@ INDEX_FINGERPRINT_FIELDS = (
 )
 VERIFIED_MEMBERSHIP = {"verified_latest_observation", "verified_hx_folder_membership"}
 TOKEN = re.compile(r"[a-f0-9]{24}\Z")
-COVERAGE = ("Locally recoverable cache only; Inbox and Sent Items with all known descendants. "
-            "Deleted Items and its descendants are excluded. "
-            "Unresolved folder membership is excluded. Folder membership is the latest "
-            "reliable local observation, not a live server guarantee. Dates use verified last delivery time "
-            "in Asia/Singapore; missing bodies and attachments remain explicit.")
-ACCOUNT_COVERAGE = ("Locally recoverable cache in proven mailbox and archive folder trees, "
-                    "plus verified Inbox/Sent trees. Membership is a local observation. "
-                    "Dates use verified last delivery time in Asia/Singapore. "
-                    "Unresolved membership, missing bodies and missing attachments limit coverage.")
+COVERAGE = ("Locally recoverable cache in proven mailbox and online archive folder trees, "
+            "plus verified Inbox/Sent trees. Searches without a folder skip Deleted Items, Junk Email "
+            "and their descendants; select those folders explicitly. Unresolved folder membership is "
+            "excluded. Folder membership is the latest reliable local observation, not a live server "
+            "guarantee. Dates use verified last delivery time in Asia/Singapore; missing bodies and "
+            "attachments remain explicit.")
 
 
-def folder_tree(folders, account=False):
-    """Keep only unambiguous nodes with a proven parent chain to an allowed root."""
+def folder_tree(folders):
+    """Keep only unambiguous nodes with a proven parent chain to an allowed root.
+
+    Deleted Items, Junk Email and their descendants are marked explicit_only:
+    they are readable when selected, never part of an unfiltered search.
+    """
     bindings = ("parent_id", "is_inbox", "is_sent", "is_deleted", "is_drafts", "is_junk",
                 "is_outbox", "is_mail_root", "is_archive_root", "name")
     nodes, conflicts = {}, set()
@@ -58,13 +60,13 @@ def folder_tree(folders, account=False):
         nodes[identifier] = dict(folder)
     for identifier in conflicts:
         nodes.pop(identifier, None)
-    blocked = set() if account else {key for key, node in nodes.items() if node.get("is_deleted") is True}
+    hidden = {key for key, node in nodes.items()
+              if node.get("is_deleted") is True or node.get("is_junk") is True}
     while True:
-        children = {key for key, node in nodes.items() if node.get("parent_id") in blocked}
-        if children.issubset(blocked):
+        children = {key for key, node in nodes.items() if node.get("parent_id") in hidden}
+        if children.issubset(hidden):
             break
-        blocked.update(children)
-    nodes = {key: node for key, node in nodes.items() if key not in blocked}
+        hidden.update(children)
     allowed = {}
     for identifier, folder in nodes.items():
         chain, seen, cursor, default_root = [], set(), identifier, None
@@ -75,32 +77,38 @@ def folder_tree(folders, account=False):
             chain.append(node)
             if default_root is None and (node.get("is_inbox") is True or node.get("is_sent") is True):
                 default_root = len(chain)
-                if not account:
-                    break
-            if account and (node.get("is_mail_root") is True or node.get("is_archive_root") is True):
+            if node.get("is_mail_root") is True or node.get("is_archive_root") is True:
                 account_root = cursor
                 if node.get("is_mail_root") is True:
                     chain.pop()
                 break
             cursor = node.get("parent_id")
         if account_root is None:
-            if default_root is None or (account and cursor in seen):
+            # Without a proven mailbox root, only Inbox/Sent trees outside Deleted and Junk qualify.
+            if default_root is None or cursor in seen or identifier in hidden:
                 continue
             chain = chain[:default_root]
         if chain:
             allowed[identifier] = {**folder, "path": "/".join(n["name"] for n in reversed(chain)),
                                    "depth": len(chain) - 1, "scope_root_id": chain[-1]["id"],
-                                   **({"account_root_id": account_root} if account else {})}
+                                   "explicit_only": identifier in hidden,
+                                   **({"account_root_id": account_root} if account_root else {})}
     return allowed
 
 
+def with_outlook_notice(result, notice):
+    """Tell callers when Outlook is closed and the cache may be missing new mail."""
+    if notice and isinstance(result, dict):
+        result["outlook_connection"] = notice["outlook_connection"]
+        result["warnings"] = [*result.get("warnings", []), notice["warning"]]
+    return result
+
+
 class MailService:
-    def __init__(self, state, profile=None, from_date="2000-01-01", refresh_seconds=300, folder_scope="inbox-sent"):
+    scope_policy = "verified-account-cache"
+
+    def __init__(self, state, profile=None, from_date="2000-01-01", refresh_seconds=300):
         date.fromisoformat(from_date)
-        if folder_scope not in {"inbox-sent", "account"}:
-            raise ValueError("OUTLOOK_MAC_FOLDER_SCOPE must be inbox-sent or account")
-        self.account_scope = folder_scope == "account"
-        self.scope_policy = "verified-account-cache" if self.account_scope else "inbox-sent-exclude-deleted"
         self.state = Path(state).expanduser().resolve()
         self.profile = profile
         self.from_date = from_date
@@ -110,6 +118,7 @@ class MailService:
         # The cache opens lazily during refresh, after the private state guard.
         self._osa_parse_cache = LogParseCache(path=self.state / "osa-metadata.sqlite3")
         self._fulltext_index = FullTextIndex(self.state / "fulltext.sqlite3")
+        self.outlook = OutlookApp()
 
     @contextmanager
     def _lock(self):
@@ -273,7 +282,7 @@ class MailService:
             from osa_scope import read_scope
             try:
                 scope = read_scope(profile, source_rows, parse_cache=self._osa_parse_cache)
-                folders = folder_tree(scope["folders"], account=self.account_scope)
+                folders = folder_tree(scope["folders"])
                 if not folders:
                     raise ValueError("no verified folder tree is available in the local cache; previous view retained")
             except (OSError, ValueError):
@@ -309,8 +318,7 @@ class MailService:
                               "folder_id": identifier, "folder_path": folders[identifier]["path"],
                               "folder_status": membership["folder_status"],
                               "folder_evidence": membership.get("evidence", {}),
-                              "mailbox_state": ("account_folder_latest_local_observation" if self.account_scope
-                                                else "inbox_or_sent_latest_local_observation")})
+                              "mailbox_state": "account_folder_latest_local_observation"})
                 # Keep object-key/version diagnostics in the source snapshot,
                 # without copying the full contact collection twice per view.
                 items[-1].pop("hx_participants", None)
@@ -345,7 +353,7 @@ class MailService:
                            "identity_conflicts_excluded", "time_conflicts_excluded", "unresolved_times_excluded",
                            "unparsed_header_frames", "attachment_conflicts_excluded")},
                        "container": base["summary"].get("container"),
-                       "coverage": ACCOUNT_COVERAGE if self.account_scope else COVERAGE}
+                       "coverage": COVERAGE}
             index = {**base, "view_version": VIEW_VERSION, "source_snapshot": base["snapshot"],
                      "items": items, "folders": folder_rows,
                      "scope_policy": self.scope_policy, "scope_fingerprint": scope["fingerprint"],
@@ -549,7 +557,7 @@ class MailService:
 
     def _status(self):
         if not (self.state / "CURRENT_SCOPE").exists():
-            return {"ready": False, "scope": ACCOUNT_COVERAGE if self.account_scope else COVERAGE,
+            return {"ready": False, "scope": COVERAGE,
                     "state": str(self.state), "next_step": "call outlook_local_refresh or outlook_local_search"}
         try:
             _, index = self._load(copy_index=False)
@@ -619,7 +627,6 @@ class MailService:
             snapshot = cursor_snapshot
         directory, index = self._current(snapshot)
         folders = {folder["id"]: folder for folder in index["folders"]}
-        filtered = index
         if folder_id is not None or root_folders is not None:
             allowed = {folder_id} if root_folders is None else set(root_folders)
             if not allowed.issubset(folders):
@@ -630,7 +637,12 @@ class MailService:
                     children = {f["id"] for f in folders.values() if f.get("parent_id") in allowed}
                     changed = not children.issubset(allowed)
                     allowed.update(children)
-            filtered = {**index, "items": [r for r in index["items"] if r["folder_id"] in allowed]}
+        else:
+            allowed = set(folders)
+        # Deleted Items and Junk Email are searched only when selected directly.
+        if folder_id is None or not folders[folder_id].get("explicit_only"):
+            allowed = {key for key in allowed if not folders[key].get("explicit_only")}
+        filtered = {**index, "items": [r for r in index["items"] if r["folder_id"] in allowed]}
         options = SimpleNamespace(query=arguments.get("query", ""), field=arguments.get("field", "subject"),
                                   person=arguments.get("person"), person_role=arguments.get("person_role", "any"),
                                   from_date=arguments.get("from_date"), to_date=arguments.get("to_date"),
@@ -795,7 +807,7 @@ class MailService:
         return result
 
     def call(self, name, arguments):
-        return deepcopy(self._call(name, arguments))
+        return with_outlook_notice(deepcopy(self._call(name, arguments)), self.outlook.notice())
 
     def _call(self, name, arguments):
         if name == "outlook_local_status":

@@ -5,7 +5,7 @@
 | 工作流 | Outlook CLI | 来源 |
 |---|---|---|
 | 跨目录候选检索、当日报告、批量取信 | `context-bundle`、`today-bundle`、`messages-bundle` | 本地已验证的 Outlook 缓存 |
-| 更多目录和未读筛选 | `stores`、`folders`、`messages --unread true` | 本地目录和 Osa 未读观察，账户范围可显式开启 |
+| 更多目录和未读筛选 | `stores`、`folders`、`messages --unread true` | 本地目录和 Osa 未读观察 |
 | 追溯会话、持续监控、分拣任务 | `conversation`、`delta-bundle`、`task-bundle` | 本地固定快照及可重复使用的检查点 |
 | 运行附件摘要或一次导出整封邮件的附件 | `attachment-text`、`download-all` | 本地 Outlook 缓存 |
 | 按语义查找正文 | `semantic sync`、`semantic search`、`semantic status` | 本机模型与可验证的缓存正文 |
@@ -16,7 +16,7 @@
 
 ## 账户目录和未读
 
-启用账户范围时，`OUTLOOK_MAC_FOLDER_SCOPE=account` 在启动服务前设置。给该实例单独分配 `OUTLOOK_LOCAL_STATE_DIR`、`OUTLOOK_MAC_STATE_DIR` 和 `OUTLOOK_LOCAL_PORT`。通过 `stores` 和 `folders` 找到已验证的邮箱和联机存档目录。账户范围包括有本地证据的草稿、垃圾邮件和已删除项。
+通过 `stores` 和 `folders` 找到已验证的邮箱和联机存档目录，包括有本地证据的草稿、垃圾邮件和已删除项。`all` 跳过已删除和垃圾邮件，需要时用 `--folder deleted` 或目录 ID 显式查询。
 
 ```sh
 node bin/outlook.mjs messages --folder inbox --unread true --limit 25

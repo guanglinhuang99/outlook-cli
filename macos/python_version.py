@@ -13,8 +13,9 @@ def unsupported_message(version=None):
     if current >= MINIMUM:
         return None
     return (f"Python {MINIMUM[0]}.{MINIMUM[1]}+ is required, but this is Python {current[0]}.{current[1]}. "
-            "Install Python 3.11 or newer; for the shared service set OUTLOOK_MAC_PYTHON to it and run restart, "
-            "for the native MCP server rerun install_mcp.py with it.")
+            "Install Python 3.11 or newer (for example with Homebrew: brew install python), then run "
+            "outlook restart; the service finds it automatically, or set OUTLOOK_MAC_PYTHON to its path. "
+            "For the native MCP server rerun install_mcp.py with it.")
 
 
 def answer_unsupported(stdin, stdout, message):
