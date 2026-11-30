@@ -740,6 +740,10 @@ function Person-Match($Mail, $Person, $Role, $SenderInfo = $null) {
 # from Outlook again; a request from offset 0 always reads it fresh.
 $script:attachmentCache = $null
 $script:attachmentCacheSeconds = 120
+# Attachment.Size is PR_ATTACH_SIZE: the file plus MAPI properties, so it is a little larger
+# than the file. Only an attachment clearly over the limit is refused before reading it;
+# the exact limit applies to the file bytes.
+$script:mapiSizeAllowance = 65536
 
 function Read-Attachment($Params) {
     $key = "$([string]$Params.id)|$([int]$Params.index)"
@@ -754,12 +758,13 @@ function Read-Attachment($Params) {
         if ($Params.index -gt $attachments.Count) { throw 'INVALID_ARGUMENT: Attachment index is out of range' }
         $attachment = Track ($attachments.Item([int]$Params.index))
         if ($attachment.Type -ne 1) { throw 'UNSUPPORTED_ATTACHMENT: Only by-value file attachments are supported' }
-        if ($attachment.Size -gt $Params.max_bytes) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
+        $mapiSize = [int64]$attachment.Size
+        if ($mapiSize -gt [int64]$Params.max_bytes + $script:mapiSizeAllowance) { throw 'ATTACHMENT_TOO_LARGE: Attachment exceeds max_bytes' }
         $accessor = Track ($attachment.PropertyAccessor)
         [byte[]]$bytes = $accessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x37010102')
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
-        $entry = @{ key = $key; bytes = $bytes; sha256 = $hash; filename = [string]$attachment.FileName; read_at = [DateTime]::UtcNow }
+        $entry = @{ key = $key; bytes = $bytes; sha256 = $hash; filename = [string]$attachment.FileName; mapi_size = $mapiSize; read_at = [DateTime]::UtcNow }
         $script:attachmentCache = $entry
     }
     $bytes = $entry.bytes
@@ -769,7 +774,8 @@ function Read-Attachment($Params) {
     $next = $null
     if ($offset + $count -lt $bytes.Length) { $next = $offset + $count }
     else { $script:attachmentCache = $null }
-    return @{ filename = $entry.filename; size_bytes = $bytes.Length; sha256 = $entry.sha256; encoding = 'base64'; offset = $offset; chunk_size = $count; next_offset = $next; data = [Convert]::ToBase64String($bytes, $offset, $count) }
+    # size_bytes is the file; mapi_size_bytes matches size_bytes in the attachment list.
+    return @{ filename = $entry.filename; size_bytes = $bytes.Length; mapi_size_bytes = $entry.mapi_size; sha256 = $entry.sha256; encoding = 'base64'; offset = $offset; chunk_size = $count; next_offset = $next; data = [Convert]::ToBase64String($bytes, $offset, $count) }
 }
 
 function Get-RunningOutlook { return [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') }

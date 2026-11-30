@@ -226,3 +226,46 @@ test('extracts text from a PDF through local pdftotext', { skip: spawnSync('pdft
     assert.equal(result.text, 'Local PDF attachment');
     assert.equal(result.truncated, false);
   });
+
+// Windows COM lists Attachment.Size (PR_ATTACH_SIZE), which is larger than the file.
+function comBackend(data, { listed = data.length + 302, chunkMapi = listed, hash = digest(data) } = {}) {
+  return { platform: 'linux', readState: () => state, call: async (method, input) => {
+    const context = { backend: 'com', data_scope: 'outlook_session' };
+    if (method === 'attachments') return { ...context, attachments: [{ index: 1, filename: 'big.pdf', size_bytes: listed, type: 1 }] };
+    const end = Math.min(input.byte_offset + input.chunk_bytes, data.length);
+    return { ...context, filename: 'big.pdf', offset: input.byte_offset, chunk_size: end - input.byte_offset, encoding: 'base64',
+      size_bytes: data.length, ...(chunkMapi === undefined ? {} : { mapi_size_bytes: chunkMapi }),
+      next_offset: end < data.length ? end : null, sha256: hash, data: data.subarray(input.byte_offset, end).toString('base64') };
+  } };
+}
+
+test('Windows COM attachments whose listed MAPI size exceeds the file still download and verify', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'outlook-com-size-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = Buffer.alloc(2 * 1024 * 1024 + 7, 3);
+  const current = await downloadAllAttachments({ id, out_dir: directory }, comBackend(data));
+  assert.equal(current.complete, true, JSON.stringify(current.errors));
+  assert.equal(current.downloaded[0].size_bytes, data.length);
+  assert.equal(digest(await readFile(current.downloaded[0].path)), digest(data));
+  // A worker from before mapi_size_bytes reports only the file size.
+  const older = await downloadAllAttachments({ id, out_dir: directory }, comBackend(data, { chunkMapi: undefined }));
+  assert.equal(older.complete, true, JSON.stringify(older.errors));
+  // A file just under the limit is not refused because its MAPI size is slightly over it.
+  const nearLimit = Buffer.alloc(10 * 1024 * 1024 - 100, 1);
+  const edge = await downloadAllAttachments({ id, out_dir: directory }, comBackend(nearLimit));
+  assert.equal(edge.complete, true, JSON.stringify(edge.errors));
+});
+
+test('Windows COM size checks still catch a changed attachment, a wrong hash and other backends', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'outlook-com-size-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = Buffer.from('payload');
+  const codes = async backend => (await downloadAllAttachments({ id, out_dir: directory }, backend)).errors.map(error => error.code);
+  assert.deepEqual(await codes(comBackend(data, { chunkMapi: data.length + 999 })), ['ATTACHMENT_INTEGRITY_ERROR']);
+  assert.deepEqual(await codes(comBackend(data, { listed: data.length + 10, chunkMapi: data.length - 1 })), ['ATTACHMENT_INTEGRITY_ERROR']);
+  assert.deepEqual(await codes(comBackend(data, { chunkMapi: undefined, listed: data.length - 1 })), ['ATTACHMENT_INTEGRITY_ERROR']);
+  assert.deepEqual(await codes(comBackend(data, { hash: '0'.repeat(64) })), ['ATTACHMENT_INTEGRITY_ERROR']);
+  // Other backends list the exact file size, so any difference is still refused.
+  const exact = fakeBackend([fixture('a.txt', 'abc')], { mutateChunk: chunk => ({ ...chunk, size_bytes: 4 }) });
+  assert.deepEqual(await codes(exact), ['ATTACHMENT_INTEGRITY_ERROR']);
+});
