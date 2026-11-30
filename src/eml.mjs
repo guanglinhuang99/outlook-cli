@@ -16,7 +16,8 @@ function base64Lines(bytes) {
 // RFC 2047 encoded words of at most 75 characters, never splitting a character.
 export function encodeWord(value) {
   const text = String(value ?? '').replace(/[\r\n]+/g, ' ');
-  if (/^[\x20-\x7e]*$/.test(text)) return text;
+  // Long ASCII values are encoded too, so every header line stays under the RFC 5322 limit.
+  if (/^[\x20-\x7e]*$/.test(text) && text.length <= 76) return text;
   const words = [];
   let current = '';
   for (const character of text) {
@@ -29,7 +30,7 @@ export function encodeWord(value) {
 
 function quotedName(name) {
   const text = String(name).replace(/[\r\n]+/g, ' ');
-  if (!/^[\x20-\x7e]*$/.test(text)) return encodeWord(text);
+  if (!/^[\x20-\x7e]*$/.test(text) || text.length > 76) return encodeWord(text);
   return /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]*$/.test(text) ? text : `"${text.replace(/["\\]/g, '\\$&')}"`;
 }
 

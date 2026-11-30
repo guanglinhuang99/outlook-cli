@@ -30,7 +30,7 @@ print(json.dumps({'subject': m['subject'], 'from': str(m['from']), 'to': str(m['
   return JSON.parse(result.stdout);
 }
 
-function fakeService({ body, html, attachments, recipients }) {
+function fakeService({ body, html, attachments, recipients, subject = '季度预算 Q4' }) {
   const calls = [];
   return { calls, platform: 'linux', readState: () => state, call: async (method, input, options) => {
     assert.equal(options.state, state);
@@ -40,11 +40,14 @@ function fakeService({ body, html, attachments, recipients }) {
       const source = input.format === 'html' ? html : body;
       const text = source?.slice(input.body_offset, input.body_offset + input.max_chars) ?? null;
       const end = input.body_offset + (text?.length ?? 0);
-      return { ...context, id, subject: '季度预算 Q4', sender: { name: '王五', smtp_address: 'wang@example.invalid' },
+      const page = { ...context, id, subject, sender: { name: '王五', smtp_address: 'wang@example.invalid' },
         received_at: '2026-10-22T01:00:00.000Z', to: '张三', cc: '',
         ...(input.headers ? { sent_at: '2026-10-22T00:59:00.000Z', internet_message_id: '<abc@example.invalid>', recipients } : {}),
         body: { format: input.format, text, available: source !== null, offset: input.body_offset,
           next_offset: source !== null && end < source.length ? end : null, source_truncated: false } };
+      // Like the service's compact view, a null next_offset is left out unless detail is full.
+      if (input.detail !== 'full' && page.body.next_offset === null) delete page.body.next_offset;
+      return page;
     }
     if (method === 'attachments') {
       return { ...context, attachments: attachments.map((item, i) => ({ index: i + 1, filename: item.filename,
@@ -67,6 +70,8 @@ test('header words and addresses are encoded for any mail client', () => {
   assert.equal(formatAddress({ name: 'Display Only' }), 'Display Only:;');
   assert.equal(formatAddress({ address: 'bad\r\nBcc: x@example.invalid' }), null);
   assert.ok(!buildEml({ subject: 'a\r\nBcc: injected@example.invalid', text: 'x' }).toString().includes('\r\nBcc:'));
+  const long = buildEml({ subject: 'Alert '.repeat(250), sender: { name: 'N'.repeat(120), address: 'n@example.invalid' }, text: 'x' }).toString();
+  assert.ok(long.split('\r\n').every(line => line.length <= 998), 'a header line is over the RFC 5322 limit');
 });
 
 test('save-eml writes a complete message that a standard MIME parser reads back', { skip: python ? false : 'Python unavailable' }, async t => {
@@ -98,7 +103,7 @@ test('save-eml writes a complete message that a standard MIME parser reads back'
   ]);
   // Headers were requested once; the long body was read in pages.
   const reads = service.calls.filter(call => call.method === 'read');
-  assert.equal(reads.filter(call => call.input.headers).length, 2, 'one header request per body format');
+  assert.equal(reads.filter(call => call.input.headers).length, 1, 'headers are requested once');
   assert.ok(reads.filter(call => call.input.format === 'text').length >= 2);
 });
 
@@ -116,4 +121,15 @@ test('a missing body or attachment still saves the file and reports what is miss
   assert.deepEqual(result.errors.map(error => error.code), ['BODY_INCOMPLETE', 'ATTACHMENT_NOT_CACHED']);
   const text = (await readFile(result.path, 'utf8'));
   assert.match(text, /^To: =\?UTF-8\?B\?[^?]+\?=:;/m, 'display-only recipients are kept as names');
+});
+
+test('the .eml name keeps the whole subject and its extension', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'outlook-eml-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const names = [];
+  for (const subject of ['Q3/Q4 budget review', 'see folder a\\', '...', '']) {
+    const result = await exportEml({ id, out_dir: directory }, fakeService({ body: 'x', html: null, attachments: [], subject }));
+    names.push(path.basename(result.path));
+  }
+  assert.deepEqual(names, ['Q3_Q4 budget review.eml', 'see folder a_.eml', 'message.eml', 'message-2.eml']);
 });

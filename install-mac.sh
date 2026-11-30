@@ -17,11 +17,15 @@ stop() { printf '\n安装未完成：%s\n' "$*" >&2; exit 1; }
 needs="src/mac-python.mjs scripts/check-mcp.mjs macos/outlook_app.py"
 current() { for file in $needs; do [ -f "$1/$file" ] || return 1; done; }
 
-# Only `sh path/to/install-mac.sh` uses its own checkout. Under `curl … | sh`, $0 is the
-# shell, so the current directory says nothing about where to install.
+# Only `sh path/to/install-mac.sh` inside a checkout uses that checkout. Under `curl … | sh`,
+# $0 is the shell, and a downloaded copy sits outside any checkout; both install normally.
 here=
 case $0 in
-  *install-mac.sh) [ -f "$0" ] && here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ;;
+  *install-mac.sh)
+    if [ -f "$0" ]; then
+      dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+      [ -f "$dir/bin/outlook.mjs" ] && here=$dir
+    fi ;;
 esac
 if [ -n "$here" ]; then
   project=$here

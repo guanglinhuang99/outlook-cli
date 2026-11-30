@@ -783,6 +783,34 @@ time.sleep(30)
         self.assertNotEqual(after['snapshot'], before)
         self.assertNotIn('cache_refresh', after)
 
+    def test_ids_from_a_stale_answer_still_read_after_new_mail_replaces_the_view(self):
+        before = self.refresh()['snapshot']
+        self.client.refresh_seconds = 0
+        page = self.client.call('outlook_local_search', {'query': '', 'limit': 1})
+        self.assertEqual((page['snapshot'], page['cache_refresh']), (before, 'updating'))
+        # New mail changes the source copy, so the refresh prunes the old view and its base.
+        self.fixture.source_cache.write_bytes(self.fixture.source_cache.read_bytes() + b' new mail')
+        self.finish_background_refresh()
+        self.assertFalse((self.fixture.state / 'views' / before).exists())
+        self.client.refresh_seconds = 300
+        message = self.client.call('outlook_local_read', {'id': self.ids[0], 'snapshot': before})
+        self.assertEqual(message['id'], self.ids[0])
+        self.assertNotEqual(message['snapshot'], before)
+        # Offsets are not stable across views, so a cursor or folder listing asks to start over.
+        with self.assertRaises(service.MailError) as stale:
+            self.client.call('outlook_local_folders', {'snapshot': before})
+        self.assertEqual(stale.exception.code, 'CURSOR_STALE')
+
+    def test_a_failed_request_does_not_pass_its_refresh_notice_to_the_next(self):
+        self.refresh()
+        self.client.refresh_seconds = 0
+        # The view is stale, so the notice is set before the read fails on an unknown ID.
+        with self.assertRaises(Exception):
+            self.client.call('outlook_local_read', {'id': 'f' * 24})
+        self.finish_background_refresh()
+        self.client.refresh_seconds = 300
+        self.assertNotIn('cache_refresh', self.client.call('outlook_local_status', {}))
+
     def test_missing_view_still_refreshes_before_answering(self):
         result = self.client.call('outlook_local_search', {'limit': 1})
         self.assertIsNone(self.client._background)

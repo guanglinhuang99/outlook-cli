@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertSafeMacPath } from './mac-paths.mjs';
 import { call as serviceCall, readState as serviceState } from './runtime.mjs';
-import { validateCall } from './tools.mjs';
+import { validateCall, withFullDetail } from './tools.mjs';
 import { buildEml } from './eml.mjs';
 
 const fileLimit = 10 * 1024 * 1024;
@@ -256,12 +256,14 @@ export async function downloadAllAttachments({ id, out_dir, backend }, options) 
 
 const emlBodyLimit = 2000000;
 
-async function fullBody(pinned, args, format) {
+async function fullBody(pinned, args, format, headers) {
   let text = '';
   let offset = 0;
   let first;
   do {
-    const page = await pinned.call('read', validateCall('read', { ...args, format, headers: !first, body_offset: offset, max_chars: 200000 }));
+    // Full detail keeps next_offset: null, which the compact view leaves out.
+    const page = await pinned.call('read', withFullDetail('read', validateCall('read', {
+      ...args, format, headers: headers && !first, body_offset: offset, max_chars: 200000 })));
     first ??= page;
     const body = page.body ?? {};
     if (body.available === false || typeof body.text !== 'string') return { message: first, text: null, complete: false };
@@ -296,12 +298,12 @@ export async function exportEml({ id, out_dir, backend }, options) {
   const pinned = await pinnedBackend(dependencies, true);
   const directory = await guardedOutput(out_dir, pinned, dependencies);
   const errors = [];
-  const text = await fullBody(pinned, args, 'text');
+  const text = await fullBody(pinned, args, 'text', true);
   const message = text.message;
   if (!text.complete) errors.push({ code: 'BODY_INCOMPLETE', message: 'The text body is missing or longer than 2,000,000 characters and was cut' });
   let html = null;
   try {
-    const result = await fullBody(pinned, args, 'html');
+    const result = await fullBody(pinned, args, 'html', false);
     html = result.text || null;
     if (html !== null && !result.complete) errors.push({ code: 'BODY_INCOMPLETE', message: 'The HTML body is longer than 2,000,000 characters and was cut' });
   } catch (error) {
@@ -330,7 +332,9 @@ export async function exportEml({ id, out_dir, backend }, options) {
     to: recipientsOf(message, 'to'), cc: recipientsOf(message, 'cc'),
     text: text.text, html, attachments
   });
-  const output = await publishAttachment(directory, { bytes: eml, filename: `${message.subject || 'message'}.eml` }, 'message', pinned, dependencies);
+  // Path separators and leading dots in a subject must not cut the name or its extension.
+  const stem = String(message.subject ?? '').replace(/[/\\]/g, '_').replace(/^[. ]+/, '') || 'message';
+  const output = await publishAttachment(directory, { bytes: eml, filename: `${stem}.eml` }, 'message', pinned, dependencies);
   return { id, backend: listing.backend ?? message.backend, data_scope: listing.data_scope ?? message.data_scope,
     path: output, size_bytes: eml.length, html_body: html !== null,
     attachments: attachments.map(({ bytes, ...item }) => item), complete: errors.length === 0, errors };

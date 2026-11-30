@@ -26,9 +26,18 @@ export async function searchWindowsFulltext(bridge, params, index, options = {})
   let applied = 0;
   let result;
   while (true) {
-    const page = await searchWindow(bridge, {
-      ...params, offset, limit: limit - messages.length, scan_limit: Math.min(WINDOW, scanLimit - applied)
-    }, index, options, deadline);
+    let page;
+    try {
+      page = await searchWindow(bridge, {
+        ...params, offset, limit: limit - messages.length, scan_limit: Math.min(WINDOW, scanLimit - applied)
+      }, index, options, deadline);
+    } catch (error) {
+      // A later window that fails keeps what earlier windows found; the caller resumes
+      // at its start and meets the error there if it persists.
+      if (!result) throw error;
+      result = { ...result, next_offset: offset, complete: false };
+      break;
+    }
     // A later window that must be retried is dropped; the caller resumes at its start.
     if (page.retry_required && result) {
       result = { ...result, next_offset: offset, complete: false };
@@ -40,6 +49,8 @@ export async function searchWindowsFulltext(bridge, params, index, options = {})
       ...page, scanned: (result.scanned ?? 0) + (page.scanned ?? 0),
       body_search_incomplete: result.body_search_incomplete || page.body_search_incomplete,
       person_search_incomplete: result.person_search_incomplete || page.person_search_incomplete,
+      ...(result.warnings || page.warnings ? { warnings: [...(result.warnings ?? []), ...(page.warnings ?? [])]
+        .filter((item, i, all) => all.findIndex(other => other?.code === item?.code) === i) } : {}),
       fulltext: mergeStats(result.fulltext, page.fulltext)
     } : page;
     if (page.retry_required || page.next_offset === null || page.next_offset <= offset || messages.length >= limit || applied >= scanLimit

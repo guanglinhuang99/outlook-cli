@@ -93,3 +93,14 @@ test('sh path/to/install-mac.sh uses that checkout wherever it is run from', { s
   assert.match(run.stdout, new RegExp(`安装目录：${source}`));
   assert.doesNotMatch(run.stdout, /下载 Outlook CLI/);
 });
+
+test('a downloaded copy of install-mac.sh outside a checkout installs into OUTLOOK_CLI_DIR', { skip }, async t => {
+  const f = await fixture(t);
+  const downloads = path.join(f.dir, 'Downloads');
+  await mkdir(downloads);
+  await cp(path.join(root, 'install-mac.sh'), path.join(downloads, 'install-mac.sh'));
+  const target = path.join(f.dir, 'fresh');
+  const run = spawnSync('sh', ['install-mac.sh'], { cwd: downloads, env: { ...f.env, OUTLOOK_CLI_DIR: target }, encoding: 'utf8', timeout: 120000 });
+  assert.match(run.stdout, new RegExp(`安装目录：${target}`));
+  assert.equal(git(target, 'rev-parse', 'HEAD'), f.latest);
+});
