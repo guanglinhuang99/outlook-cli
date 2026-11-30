@@ -10,7 +10,7 @@ $package = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | Conv
 if ($package.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
 $archivePath = Join-Path $output "outlook-local-$($package.version)-setup.zip"
 # Exact allowlist: never include runtime state, tokens, dependencies or mail files.
-$files = @('package.json','package-lock.json','pnpm-lock.yaml','README.md','INSTALL-WINDOWS.md','install.ps1','install.cmd','outlook.cmd')
+$files = @('package.json','package-lock.json','pnpm-lock.yaml','README.md','INSTALL-WINDOWS.md','install.ps1','install.cmd','outlook.cmd','macos/attachment_text.py')
 foreach ($dir in @('bin','src','powershell','scripts','test','third-party','docs')) {
     $files += @(Get-ChildItem -LiteralPath (Join-Path $root $dir) -File -Recurse | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
 }

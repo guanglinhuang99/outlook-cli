@@ -1,6 +1,6 @@
 {
   "name": "outlook-local-service",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Read-only Outlook CLI and MCP service for local agents on Windows and macOS",

@@ -6,6 +6,7 @@ import { BackendRouter } from './backend.mjs';
 import { validateCall, withFullDetail } from './tools.mjs';
 import { compactMethods, compactResult } from './compact.mjs';
 import { errorBody } from './error-hints.mjs';
+import { version } from './version.mjs';
 import { createMcp } from './mcp.mjs';
 import path from 'node:path';
 import { prepareRuntime, publishState, runtimeDir, statePath, port } from './runtime.mjs';
@@ -66,7 +67,7 @@ export async function startService({ bridge, listenPort = port, token = randomBy
     try {
       if (!authenticate(req, token, listenPort)) return json(res, 403, { error: errorBody({ code: 'FORBIDDEN', message: 'Local bearer authentication required' }) });
       const url = req.url;
-      if (url === '/status' && req.method === 'GET') return json(res, 200, { service: 'outlook-local', version: '0.3.0', pid: process.pid, port: listenPort, started_at: startedAt, queue_length: serviceBridge.queue.length, busy: Boolean(serviceBridge.active), read_only: true });
+      if (url === '/status' && req.method === 'GET') return json(res, 200, { service: 'outlook-local', version, pid: process.pid, port: listenPort, started_at: startedAt, queue_length: serviceBridge.queue.length, busy: Boolean(serviceBridge.active), read_only: true });
       if (closing) return json(res, 503, { error: errorBody({ code: 'STOPPING', message: 'Service is stopping' }) });
       if (url === '/shutdown' && req.method === 'POST') {
         await parseBody(req);

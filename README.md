@@ -4,7 +4,7 @@
 
 **只读。** Outlook 负责登录和同步，本工具只读取本机已同步的邮件，不标记已读、不移动、不发送，也不连接任何云端邮件接口。本地附件与语义检索在本机处理。[Apple Mail 迁移对照和配置](docs/applemail-migration.md)
 
-> **v0.3.0** 支持 Windows 和 macOS。Windows 可下载安装包，macOS 运行一条安装命令。
+> **v0.4.0** 支持 Windows 和 macOS。Windows 可下载安装包，macOS 运行一条安装命令。
 
 ## 项目背景
 
@@ -82,7 +82,7 @@ node bin/outlook.mjs start
 
 ### Windows：安装包
 
-1. 在 [Releases](https://github.com/guanglinhuang99/outlook-cli/releases) 下载 `outlook-local-0.3.0-setup.zip`，解压全部文件。
+1. 在 [Releases](https://github.com/guanglinhuang99/outlook-cli/releases) 下载 `outlook-local-0.4.0-setup.zip`，解压全部文件。
 2. 双击 `install.cmd`，默认安装到 `%LOCALAPPDATA%\OutlookLocal`，无需管理员身份。
 3. 安装器会准备专用 Node.js、依赖和 OST/PST 解析器，并生成启动入口和 MCP 配置。
 4. 在安装目录运行 `outlook.cmd health` 检查后端，双击 `Setup-MCP.cmd` 查看接入说明，`Test-MCP.cmd` 验证连接。
