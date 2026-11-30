@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { macPython } from './mac-python.mjs';
+import { windowsPython } from './windows-python.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { copyFile, link, open, realpath, stat, unlink } from 'node:fs/promises';
@@ -386,9 +387,15 @@ async function capture(command, args, input, maxOutput, spawnProcess) {
   });
 }
 
-async function extractText({ filename, bytes }, maximum, { spawnProcess = spawn,
-  python = process.platform === 'win32' ? (process.env.OUTLOOK_MAC_PYTHON ?? 'python') : macPython(),
-  pdfCommand = 'pdftotext' } = {}) {
+function officePython() {
+  if (process.platform !== 'win32') return macPython();
+  const found = windowsPython();
+  if (found) return found;
+  throw attachmentError('ATTACHMENT_EXTRACTOR_UNAVAILABLE',
+    'Word and Excel text extraction needs Python 3.9 or newer, and none was found. Install it from python.org (the Microsoft Store "python" shortcut alone does not work) or set OUTLOOK_MAC_PYTHON to python.exe, then restart the service.');
+}
+
+async function extractText({ filename, bytes }, maximum, { spawnProcess = spawn, python, pdfCommand = 'pdftotext' } = {}) {
   const ext = path.extname(filename ?? '').toLowerCase();
   if (textExtensions.has(ext)) return { text: decodeText(bytes), format: 'text', truncated: false };
   if (ext === '.pdf') {
@@ -404,7 +411,7 @@ async function extractText({ filename, bytes }, maximum, { spawnProcess = spawn,
   }
   if (ext === '.docx' || ext === '.xlsx') {
     const format = ext.slice(1);
-    const result = await capture(python, ['-I', '-B', ooxmlHelper, format, String(maximum)],
+    const result = await capture(python ?? officePython(), ['-I', '-B', ooxmlHelper, format, String(maximum)],
       bytes, maximum * 12 + 32768, spawnProcess);
     let report;
     try {

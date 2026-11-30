@@ -98,7 +98,16 @@ try {
     }
     if (-not $NoStart) {
         $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
-        try { $probe.Start() } catch { throw "Port $Port is already in use. Stop the other service or use -Port with a free port." } finally { $probe.Stop() }
+        try { $probe.Start() } catch {
+            # Leave the other program alone and name a port that is free right now.
+            $free = $null
+            for ($candidate = $Port + 1; $candidate -le [Math]::Min(65535, $Port + 50) -and $null -eq $free; $candidate++) {
+                $test = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $candidate)
+                try { $test.Start(); $free = $candidate } catch { } finally { $test.Stop() }
+            }
+            $suggestion = if ($free) { "install.cmd -Port $free" } else { 'install.cmd -Port <a free port>' }
+            throw "Port $Port is already used by another program. Leave it running and run the installer again on a free port: $suggestion"
+        } finally { $probe.Stop() }
     }
     Write-Utf8 $markerPath ($marker | ConvertTo-Json)
     Write-Host '[1/5] Installing application files...'

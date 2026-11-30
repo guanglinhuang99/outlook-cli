@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { WindowsFulltextIndex } from './windows-fulltext-index.mjs';
 import { searchWindowsFulltext } from './windows-fulltext.mjs';
+import { windowsPowerShell, windowsPowerShellEnv } from './windows-powershell.mjs';
 
 const workerPath = fileURLToPath(new URL('../powershell/worker.ps1', import.meta.url));
 export class OutlookBridge {
@@ -12,9 +13,9 @@ export class OutlookBridge {
     this.timeoutMs = timeoutMs;
     this.fulltextIndex = fulltextIndex;
     this.enableWindowsFulltext = enableWindowsFulltext;
-    this.spawnWorker = spawnWorker ?? (() => spawn(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    this.spawnWorker = spawnWorker ?? (() => spawn(windowsPowerShell,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', workerPath, '-AutoStart', autoStart],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }));
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: windowsPowerShellEnv() }));
     this.queue = [];
     this.sequence = 0;
     this.closed = false;
