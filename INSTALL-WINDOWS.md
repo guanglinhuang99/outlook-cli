@@ -1,6 +1,6 @@
 # Windows 安装包使用说明
 
-本包为 Outlook Local 0.3.0，包含经典 Outlook 按需启动及 Windows COM 正文搜索优化。正文搜索默认首次直接扫描，后续按需建索引。直接解压安装即可，无需预装 Git、Node.js 或 npm。
+本包为 Outlook Local 0.4.0。相比 0.3.0：附件下载和存成 .eml 修复了大小校验误报，大附件只从 Outlook 读一次；正文搜索一次请求连续查多批，空页大幅减少；读邮件可返回收件人邮箱地址；出错时附带下一步怎么做；指定端口安装时 Agent 配置会带上该端口。直接解压安装即可，无需预装 Git、Node.js 或 npm。
 
 这是联网安装包，不是完全离线包：本次分发的 ZIP 已附带 Windows x64 的 Node.js 24.22.0 和固定版本 OST/PST 解析器，无需到 GitHub 下载代码或解析器；安装时仍需联网从 npm registry 获取锁定依赖。安装器保留 Node 和解析器的 SHA-256 校验。Windows ARM64 也可安装，但需额外从 nodejs.org 下载对应 Node，且本地解析器需要 x64 仿真支持。自行运行打包脚本时，需要提供 `-NodeArchive` 和 `-ReaderArchive` 参数才会附带这些文件。
 
@@ -56,6 +56,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -InstallDi
 
 ## 三、可直接转发给 Agent
 
-> 请使用我提供的 Outlook Local ZIP 安装包，不从 GitHub 克隆源码。先完整解压并阅读 INSTALL-WINDOWS.md，检查已有服务和端口，优先复用已有安装。需要新安装时运行 install.ps1，按需指定独立安装目录和端口；安装依赖需联网。然后验证 outlook.cmd health，读取本机生成的 MCP-SETUP.txt 和 mcp-config.json，保留其他配置后接入 MCP，并验证 9 个工具和邮箱连接。不能修改 MCP 配置时先通过 outlook.cmd 使用。报告安装路径、后端和验证结果，保留默认 auto 正文搜索策略，不上传邮箱数据或令牌。
+> 请使用我提供的 Outlook Local ZIP 安装包，不从 GitHub 克隆源码。先完整解压并阅读 INSTALL-WINDOWS.md，检查已有服务和端口，优先复用已有安装。需要新安装时运行 install.ps1，按需指定独立安装目录和端口；安装依赖需联网。然后验证 outlook.cmd health，读取本机生成的 MCP-SETUP.txt 和 mcp-config.json，保留其他配置后接入 MCP，并验证 13 个工具和邮箱连接。不能修改 MCP 配置时先通过 outlook.cmd 使用。报告安装路径、后端和验证结果，保留默认 auto 正文搜索策略，不上传邮箱数据或令牌。
 
 不要转发安装后的目录：其中可能包含服务令牌、索引和下载附件。向其他人分发原始安装 ZIP 即可。

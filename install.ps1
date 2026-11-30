@@ -102,8 +102,10 @@ try {
     }
     Write-Utf8 $markerPath ($marker | ConvertTo-Json)
     Write-Host '[1/5] Installing application files...'
-    foreach ($file in @('package.json', 'package-lock.json', 'pnpm-lock.yaml', 'README.md', 'INSTALL-WINDOWS.md', 'install.ps1', 'install.cmd')) {
+    # macos\attachment_text.py also extracts Word and Excel text on Windows.
+    foreach ($file in @('package.json', 'package-lock.json', 'pnpm-lock.yaml', 'README.md', 'INSTALL-WINDOWS.md', 'install.ps1', 'install.cmd', 'macos\attachment_text.py')) {
         if (-not (Test-Path -LiteralPath (Join-Path $source $file))) { continue }
+        New-Item -ItemType Directory -Path (Split-Path -Parent (Join-Path $target $file)) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $target $file) -Force
     }
     foreach ($directory in @('bin','src','powershell','scripts','test','third-party','docs')) {

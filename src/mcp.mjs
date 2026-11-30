@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { definitionsForPlatform, schemaForPlatform } from './tools.mjs';
 import { workflowToolsForPlatform } from './workflow-tools.mjs';
 import { errorBody, withNextSteps } from './error-hints.mjs';
+import { version } from './version.mjs';
 
 // Every tool only reads mail. Private index and cache upkeep does not change the user's
 // mailbox or files, so tools are annotated read-only and clients need not prompt for them.
@@ -21,7 +22,7 @@ export function toolNamesForPlatform(platform = process.platform) {
 }
 
 export function createMcp(call, { platform = process.platform, workflows } = {}) {
-  const server = new McpServer({ name: 'outlook-local', version: '0.3.0' });
+  const server = new McpServer({ name: 'outlook-local', version });
   const note = ' Original mail is never modified.';
   for (const [name, definition] of definitionsForPlatform(platform)) {
     server.registerTool(`outlook_${name}`, { description: definition.description + note, inputSchema: definition.schema, annotations },
