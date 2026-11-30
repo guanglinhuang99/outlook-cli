@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { open, writeFile } from 'node:fs/promises';
+import { open, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openRuntimeLog, prepareRuntime, runtimeDir, root, statePath, readState, request, call } from '../src/runtime.mjs';
+import { openRuntimeLog, prepareRuntime, runtimeDir, root, statePath, readState, request, call, port } from '../src/runtime.mjs';
 import { assertSafeMacPath } from '../src/mac-paths.mjs';
 import { validateCall, definitions, isBundleWorkflow, withFullDetail } from '../src/tools.mjs';
 import { nodeVersionError } from '../src/node-version.mjs';
@@ -154,7 +154,9 @@ All output is JSON, except help. Errors go to stderr with nonzero exit status.
 async function start() {
   await prepareRuntime();
   try { return { ...(await request('/status', undefined, { timeoutMs: 1500 })), already_running: true }; } catch { }
-  const log = await openRuntimeLog(path.join(runtimeDir, 'service.log'));
+  const logPath = path.join(runtimeDir, 'service.log');
+  const log = await openRuntimeLog(logPath);
+  const logStart = (await stat(logPath)).size;
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], {
     cwd: root, detached: true, windowsHide: true, stdio: ['ignore', log.fd, log.fd], env: process.env
   });
@@ -168,7 +170,29 @@ async function start() {
     try { return await request('/status', undefined, { timeoutMs: 800 }); } catch { }
     if (child.exitCode !== null) break;
   }
-  throw new Error(`Service did not start. Check ${path.join(runtimeDir, 'service.log')}`);
+  if (await portWasTaken(logPath, logStart)) {
+    // Another start may have won the port a moment earlier; give it a chance to answer.
+    for (let i = 0; i < 8; i++) {
+      try { return await request('/status', undefined, { timeoutMs: 800 }); } catch { }
+      await delay(250);
+    }
+    throw Object.assign(new Error(`Port ${port} on 127.0.0.1 is already used by another program, so the service cannot start.`), { code: 'PORT_IN_USE' });
+  }
+  throw new Error(`Service did not start. Check ${logPath}`);
+}
+
+async function portWasTaken(logPath, offset) {
+  try {
+    const handle = await open(logPath, 'r');
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size - offset, 65536);
+      if (length <= 0) return false;
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      return buffer.toString('utf8').includes('EADDRINUSE');
+    } finally { await handle.close(); }
+  } catch { return false; }
 }
 
 // After a reboot or logout the service is gone; mail commands and the MCP adapter start
@@ -259,8 +283,10 @@ async function main() {
   }
   if (command === 'mcp-config') {
     // The MCP client may start the service itself, so carry the settings it was started with.
-    const carried = Object.fromEntries(['OUTLOOK_MAC_PROFILE', 'OUTLOOK_MAC_PYTHON', 'OUTLOOK_MAC_STATE_DIR', 'OUTLOOK_AUTO_START']
-      .filter(name => process.env[name]).map(name => [name, process.env[name]]));
+    // Carry every Outlook CLI setting the caller set, so a cold MCP start uses the same
+    // port, profile and paths as this shell (test/runtime.test.mjs checks the port).
+    const carried = Object.fromEntries(Object.entries(process.env)
+      .filter(([name, value]) => name.startsWith('OUTLOOK_') && name !== 'OUTLOOK_LOCAL_STATE_DIR' && value));
     return print({ mcpServers: { 'outlook-local': { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp'], env: { OUTLOOK_LOCAL_STATE_DIR: runtimeDir, ...carried } } } });
   }
   if (command === 'serve') {

@@ -55,7 +55,7 @@ Codex / 其他 Agent / 命令行
 curl -fsSL https://raw.githubusercontent.com/guanglinhuang99/outlook-cli/main/install-mac.sh | sh
 ```
 
-脚本把项目放到 `~/outlook-cli`（可用 `OUTLOOK_CLI_DIR` 改），检查 Node.js、Python 和 Outlook，安装依赖，启动服务并确认能读到邮箱，最后生成 `mcp-config.local.json` 并验证 MCP 接入。缺什么会直接说明怎么补。已克隆源码时，在项目目录运行 `sh install-mac.sh` 效果相同；重复运行可用于更新依赖和重新检查。
+脚本把项目放到 `~/outlook-cli`（可用 `OUTLOOK_CLI_DIR` 改），检查 Node.js、Python 和 Outlook，安装依赖，启动服务并确认能读到邮箱，最后生成 `mcp-config.local.json` 并验证 MCP 接入。缺什么会直接说明怎么补。这条命令总是安装到 `~/outlook-cli`（或 `OUTLOOK_CLI_DIR`），与在哪个目录运行无关；那里已有的旧版本会自动更新，有本地改动或不在 main 分支时保留原样。要使用某个已有源码目录，运行 `sh <目录>/install-mac.sh`。重复运行可用于更新和重新检查。默认端口 17379 被其他程序占用时，脚本会给出换端口的重装命令（设置 `OUTLOOK_LOCAL_PORT` 和单独的 `OUTLOOK_LOCAL_STATE_DIR`），生成的 MCP 配置会带上这两个设置。
 
 服务会自动找到本机 3.11 及以上的 Python，包括 Homebrew 安装在默认路径之外的版本；也可用 `OUTLOOK_MAC_PYTHON` 指定。手动安装：
 
@@ -318,6 +318,7 @@ codex mcp list
 | Mac 返回 `PYTHON_VERSION_UNSUPPORTED` | 安装 Python 3.11+（`brew install python`）后执行 `restart` |
 | Mac 结果带 `OUTLOOK_STARTED` / `OUTLOOK_NOT_RUNNING` | Outlook 之前没开，最新邮件可能还没同步；等几分钟再查，或打开 Outlook |
 | Windows COM 不可用 | 检查经典 Outlook 和服务的登录会话，或使用已配置的本地 OST/PST |
+| `PORT_IN_USE` | 端口被其他程序占用；不用关那个程序，设置 `OUTLOOK_LOCAL_PORT` 和单独的 `OUTLOOK_LOCAL_STATE_DIR` 后重新启动，再运行 `mcp-config` 更新 Agent 配置 |
 | Agent 连接失败 | 确认服务已启动，配置中的绝对路径和状态目录一致 |
 
 ## 开发与详细文档

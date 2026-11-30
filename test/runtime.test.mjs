@@ -454,3 +454,51 @@ test('mail commands start a stopped service on demand', async t => {
   assert.equal(status.status, 0, status.stderr);
   assert.equal(JSON.parse(status.stdout).service, 'outlook-local');
 });
+
+const cliPath = fileURLToPath(new URL('../bin/outlook.mjs', import.meta.url));
+async function freePort() {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port >= 1024 ? port : freePort();
+}
+// A real service start needs no mailbox only on Linux: macOS resolves an Outlook profile first.
+const serviceSkip = process.platform === 'linux' ? false : 'starts a real service, which needs a mailbox on Windows and macOS';
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('OUTLOOK_')));
+
+test('a port held by another program is reported as PORT_IN_USE and the program keeps running', { skip: serviceSkip }, async t => {
+  const holder = createServer(socket => socket.end());
+  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
+  t.after(() => holder.close());
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'outlook-port-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const state = path.join(parent, 'state');
+  const result = spawnSync(process.execPath, [cliPath, 'start'], { encoding: 'utf8', timeout: 60000,
+    env: { ...cleanEnv(), OUTLOOK_LOCAL_PORT: String(holder.address().port), OUTLOOK_LOCAL_STATE_DIR: state } });
+  assert.equal(result.status, 1);
+  const { error } = JSON.parse(result.stderr);
+  assert.equal(error.code, 'PORT_IN_USE');
+  assert.match(error.message, new RegExp(`Port ${holder.address().port}`));
+  assert.match(error.next_step, /OUTLOOK_LOCAL_PORT/);
+  assert.equal(holder.listening, true);
+});
+
+test('mcp-config carries a custom port so a cold MCP start uses it without the caller environment', { skip: serviceSkip }, async t => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'outlook-mcp-port-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const state = path.join(parent, 'state');
+  const port = await freePort();
+  const settings = { OUTLOOK_LOCAL_PORT: String(port), OUTLOOK_LOCAL_STATE_DIR: state };
+  t.after(() => spawnSync(process.execPath, [cliPath, 'stop'], { env: { ...cleanEnv(), ...settings } }));
+  const config = JSON.parse(spawnSync(process.execPath, [cliPath, 'mcp-config'], { encoding: 'utf8', env: { ...cleanEnv(), ...settings } }).stdout);
+  const server = config.mcpServers['outlook-local'];
+  assert.equal(server.env.OUTLOOK_LOCAL_PORT, String(port));
+  const file = path.join(parent, 'config.json');
+  await writeFile(file, JSON.stringify(config));
+  // The client gets no Outlook settings of its own; only the generated config is used.
+  spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-mcp.mjs', import.meta.url)), file, '--health'],
+    { encoding: 'utf8', timeout: 90000, env: cleanEnv() });
+  const service = JSON.parse(await readFile(path.join(state, 'service.json'), 'utf8'));
+  assert.equal(service.port, port);
+});
