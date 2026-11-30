@@ -13,21 +13,41 @@ stop() { printf '\n安装未完成：%s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Darwin ] || stop "这个脚本只用于 macOS。Windows 请使用安装包 install.cmd。"
 
-here=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true)
-if [ -n "$here" ] && [ -f "$here/bin/outlook.mjs" ] && [ -f "$here/macos/common_worker.py" ]; then
+# Files this installer needs; an older checkout lacks some of them.
+needs="src/mac-python.mjs scripts/check-mcp.mjs macos/outlook_app.py"
+current() { for file in $needs; do [ -f "$1/$file" ] || return 1; done; }
+
+# Only `sh path/to/install-mac.sh` uses its own checkout. Under `curl … | sh`, $0 is the
+# shell, so the current directory says nothing about where to install.
+here=
+case $0 in
+  *install-mac.sh) [ -f "$0" ] && here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ;;
+esac
+if [ -n "$here" ]; then
   project=$here
 else
   project=${OUTLOOK_CLI_DIR:-"$HOME/outlook-cli"}
+  command -v git >/dev/null 2>&1 || stop "没有找到 git。运行 xcode-select --install 安装后重试。"
   if [ -f "$project/bin/outlook.mjs" ]; then
-    say "使用已有目录 $project"
+    if [ -n "$(git -C "$project" status --porcelain --untracked-files=no 2>/dev/null || echo unknown)" ]; then
+      say "$project 有本地改动，保留原样，不更新代码。"
+    elif [ "$(git -C "$project" rev-parse --abbrev-ref HEAD 2>/dev/null)" != main ]; then
+      say "$project 不在 main 分支，保留原样，不更新代码。"
+    else
+      say "更新 $project 到最新版本"
+      git -C "$project" pull --quiet --ff-only \
+        || stop "无法自动更新 $project（可能有本地提交）。处理后重试，或设置 OUTLOOK_CLI_DIR 换一个新目录。"
+    fi
+    current "$project" || stop "$project 里是旧版本，缺少安装需要的文件，上面说明了为什么没有更新。提交或备份本地改动后运行 git -C \"$project\" pull，或设置 OUTLOOK_CLI_DIR 换一个新目录后重新运行。"
   else
-    command -v git >/dev/null 2>&1 || stop "没有找到 git。运行 xcode-select --install 安装后重试。"
     [ -e "$project" ] && stop "$project 已存在但不是 Outlook CLI，请设置 OUTLOOK_CLI_DIR 换一个目录。"
     say "下载 Outlook CLI 到 $project"
     git clone --quiet --branch main --single-branch "$REPO" "$project"
   fi
 fi
+current "$project" || stop "$project 缺少安装需要的文件，请重新下载 Outlook CLI。"
 cd "$project"
+say "安装目录：$project"
 
 say "1/5 检查 Node.js"
 command -v node >/dev/null 2>&1 || stop "没有找到 Node.js。从 https://nodejs.org 安装 $NODE_MAJOR 或更新版本（或 brew install node）后重试。"
@@ -50,7 +70,21 @@ say "4/5 安装依赖"
 npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error
 
 say "5/5 启动服务并检查邮箱（首次建立索引可能需要几分钟）"
-node bin/outlook.mjs restart >/dev/null
+if ! started=$(node bin/outlook.mjs restart 2>&1 >/dev/null); then
+  printf '%s\n' "$started" >&2
+  case $started in
+    *PORT_IN_USE*)
+      port=${OUTLOOK_LOCAL_PORT:-17379}
+      next=$((port + 10))
+      settings="OUTLOOK_LOCAL_PORT=$next OUTLOOK_LOCAL_STATE_DIR=\"\$HOME/Library/Caches/outlook-cli/service-$next\""
+      if [ -n "$here" ]; then again="$settings sh \"$project/install-mac.sh\""
+      else again="curl -fsSL https://raw.githubusercontent.com/guanglinhuang99/outlook-cli/main/install-mac.sh | $settings sh"; fi
+      stop "端口 $port 已被其他程序占用，服务没能启动。那个程序不用关，换一个空闲端口重新运行安装，例如：
+  $again
+生成的 Agent 配置会自动带上新端口。" ;;
+    *) stop "服务没能启动，原因见上面的信息。处理后重新运行本脚本。" ;;
+  esac
+fi
 if ! health=$(node bin/outlook.mjs health 2>&1); then
   printf '%s\n' "$health" >&2
   case $health in

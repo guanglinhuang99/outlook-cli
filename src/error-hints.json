@@ -51,6 +51,7 @@
 
     "BUSY": "The service is busy with other requests. Wait a few seconds and retry.",
     "STOPPING": "The service is restarting. Wait a few seconds and retry.",
+    "PORT_IN_USE": "Leave the program on that port running. Pick a free port: set OUTLOOK_LOCAL_PORT (for example 17389) and a separate OUTLOOK_LOCAL_STATE_DIR, start again, then run outlook-local mcp-config again so agents use the new port.",
     "SERVICE_NOT_RUNNING": "Start the service (outlook-local start), then retry.",
     "SERVICE_UNAVAILABLE": "The service did not answer. Restart it (outlook-local restart), then retry.",
     "SERVICE_TIMEOUT": "The service is still working, often on a first index. Wait a minute and retry; do not restart it.",
