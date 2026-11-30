@@ -189,3 +189,18 @@ test('one body search scans past empty windows of 50 instead of returning empty 
   const resumed = await f.search({ limit: 2, scan_limit: 500, offset: bounded.next_offset });
   assert.deepEqual(resumed.messages.map(item => decodeId(item.id).nid), [1120, 1140]);
 });
+
+test('a body search keeps earlier windows when a later window fails', async t => {
+  const f = await fixture(t);
+  const at = minute => `2026-10-22 ${String(10 + Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00.000`;
+  for (let n = 0; n < 120; n++) f.add(2000 + n, n === 3 ? '预算' : '无关', { delivered: at(119 - n) });
+  const original = f.bridge.run;
+  f.bridge.run = async args => {
+    if (/OFFSET 50\b/.test(args[2] ?? '')) throw Object.assign(new Error('slow folder'), { killed: true });
+    return original(args);
+  };
+  const page = await f.search({ limit: 5, scan_limit: 500 });
+  assert.deepEqual(page.messages.map(item => decodeId(item.id).nid), [2003]);
+  assert.equal(page.next_offset, 50);
+  assert.equal(page.complete, false);
+});

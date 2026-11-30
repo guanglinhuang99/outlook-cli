@@ -639,7 +639,9 @@ class MailService:
                 "last_checked_at": checked_at, "state": str(self.state), **index["summary"],
                 "scope_evidence": index["scope_evidence"]}
 
-    def _current(self, snapshot=None):
+    def _current(self, snapshot=None, *, by_message_id=False):
+        """Return the view to read. A pruned older view is replaced by the current one only
+        for message-ID lookups: message keys stay the same across views, offsets do not."""
         freshness = self._freshness()
         if freshness == "missing":
             self._refresh(automatic=True)
@@ -652,7 +654,17 @@ class MailService:
                 self._refresh(automatic=True)
         # Internal readers borrow the validated snapshot; public results are
         # copied at the call boundary so clients cannot mutate cached records.
-        directory, index = self._load(snapshot, copy_index=False)
+        try:
+            directory, index = self._load(snapshot, copy_index=False)
+        except FileNotFoundError:
+            if snapshot is None:
+                raise
+            # A refresh replaced this view and its source copy, for example right after a
+            # stale-view answer. The current view already reflects current folder access.
+            if by_message_id:
+                return self._load(copy_index=False)
+            raise MailError("CURSOR_STALE", "newer mail replaced the records this cursor or folder ID came from; "
+                                            "repeat the request from the first page")
         if snapshot is not None:
             _, latest = self._load(copy_index=False)
             allowed = {row["id"] for row in latest["items"]}
@@ -879,6 +891,7 @@ class MailService:
         return result
 
     def call(self, name, arguments):
+        self._notice = None  # a failed request must not leave its notice for the next one
         return self.finish(deepcopy(self._call(name, arguments)))
 
     def finish(self, result):
@@ -897,7 +910,7 @@ class MailService:
             return self._today(arguments)
         if name == "outlook_local_digest":
             return self._digest(arguments)
-        directory, index = self._current(arguments.get("snapshot"))
+        directory, index = self._current(arguments.get("snapshot"), by_message_id=name != "outlook_local_folders")
         if name == "outlook_local_folders":
             return {"snapshot": index["snapshot"], "items": index["folders"], "coverage": COVERAGE}
         if name == "outlook_local_read":

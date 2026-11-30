@@ -295,7 +295,7 @@ class CommonReader:
         if snapshot is None:
             return {**self.cache_context(None), "items": [], "errors": errors,
                     "body_text_chars": 0, "body_complete": False}
-        directory, index = self.service._current(snapshot)
+        directory, index = self.service._current(snapshot, by_message_id=True)
         rows = {row["id"]: row for row in index["items"]}
         selected = []
         for identifier, key in identities:
@@ -404,6 +404,7 @@ class CommonReader:
                 "folder": folder, "mode": mode, **({"date": day} if today else {})}
 
     def perform(self, method, params):
+        self.service._notice = None  # a failed request must not leave its notice for the next one
         return self.service.finish(deepcopy(self._perform(method, params)))
 
     def _perform(self, method, params):
@@ -432,7 +433,7 @@ class CommonReader:
         value = params.get("id", params.get("folder", "inbox"))
         kind = "message" if "id" in params else "folder"
         identity = None if value in ("inbox", "sent", "deleted", "drafts", "junk", "outbox") else decode_id(value, kind)
-        directory, index = self.service._current(identity["snapshot"] if identity else None)
+        directory, index = self.service._current(identity["snapshot"] if identity else None, by_message_id=kind == "message")
         groups = self.groups(index)
         context = self.cache_context(index)
         if method == "health":
