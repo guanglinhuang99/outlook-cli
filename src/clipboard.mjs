@@ -4,6 +4,7 @@ import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { root, runtimeDir, prepareRuntime } from './runtime.mjs';
+import { windowsPowerShell, windowsPowerShellEnv } from './windows-powershell.mjs';
 
 const directory = path.join(runtimeDir, 'clipboard');
 const stateFile = path.join(directory, 'clipboard.json');
@@ -44,7 +45,7 @@ export async function clipboardCommand(action) {
   const instance = randomUUID();
   const logPath = path.join(directory, 'clipboard.log');
   const log = await open(path.join(directory, 'launcher.log'), 'a');
-  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const powershell = windowsPowerShell;
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const argumentsLine = ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'powershell', 'clipboard.ps1'), '-StateDir', directory, '-Instance', instance]
     .map(value => `"${value}"`).join(' ');
@@ -52,7 +53,7 @@ export async function clipboardCommand(action) {
   // Start-Process creates a separate hidden console and survives this launcher.
   const launch = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${literal(powershell)} -ArgumentList ${literal(argumentsLine)} -WindowStyle Hidden -RedirectStandardError ${literal(logPath)} -RedirectStandardOutput ${literal(path.join(directory, 'clipboard-output.log'))}`;
   const child = spawn(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(launch, 'utf16le').toString('base64')], {
-    cwd: root, windowsHide: true, stdio: ['ignore', log.fd, log.fd],
+    cwd: root, windowsHide: true, stdio: ['ignore', log.fd, log.fd], env: windowsPowerShellEnv(),
   });
   let failure;
   child.on('error', error => { failure = error; });

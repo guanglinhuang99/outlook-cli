@@ -13,12 +13,14 @@ export function macPythonCandidates(env = process.env) {
   return [...names, ...directories.flatMap(directory => names.map(name => `${directory}/${name}`))];
 }
 
-function supported(command, run) {
+// A command counts only if it runs and reports a new enough version. The Microsoft Store
+// "python" alias on Windows prints an install hint instead, so it never counts.
+export function supported(command, run, minimum = MAC_PYTHON_MINIMUM) {
   try {
     const output = run(command, ['-I', '-c', 'import sys; print("%d.%d" % sys.version_info[:2])'],
-      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     const [major, minor] = output.trim().split('.').map(Number);
-    return major > MAC_PYTHON_MINIMUM[0] || (major === MAC_PYTHON_MINIMUM[0] && minor >= MAC_PYTHON_MINIMUM[1]);
+    return major > minimum[0] || (major === minimum[0] && minor >= minimum[1]);
   } catch { return false; }
 }
 

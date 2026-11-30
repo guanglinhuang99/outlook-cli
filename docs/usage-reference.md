@@ -4,7 +4,7 @@
 
 Windows 和 macOS Outlook 的本机只读服务共用 **CLI、MCP stdio、MCP Streamable HTTP**。邮箱登录及同步由本机 Outlook 完成，不连接任何云端邮件接口。
 
-v0.4.0 按平台自动选择读取器，Windows 提供 13 个、macOS 提供 15 个 `outlook_*` 工具。已有 Windows COM / OST/PST 用法保持兼容；Mac 的 HxStore 格式由独立 Python 读取器处理，邮件 ID 不跨后端通用。
+v0.4.1 按平台自动选择读取器，Windows 提供 13 个、macOS 提供 15 个 `outlook_*` 工具。已有 Windows COM / OST/PST 用法保持兼容；Mac 的 HxStore 格式由独立 Python 读取器处理，邮件 ID 不跨后端通用。
 
 | 平台 | 默认后端 | 日期筛选依据 | 目录范围 |
 |---|---|---|---|
@@ -76,7 +76,7 @@ node bin/outlook.mjs mcp-config
 
 ## Windows：在另一台电脑上一键安装
 
-1. 从 [GitHub Releases](https://github.com/guanglinhuang99/outlook-cli/releases/latest) 下载 `outlook-local-0.4.0-setup.zip`，复制到目标 Windows 电脑，**先解压全部文件**。
+1. 从 [GitHub Releases](https://github.com/guanglinhuang99/outlook-cli/releases/latest) 下载 `outlook-local-0.4.1-setup.zip`，复制到目标 Windows 电脑，**先解压全部文件**。
 2. 确认已配置经典 Outlook 邮箱，或有可读取的本地 OST/PST。双击解压目录中的 **`install.cmd`**，无需管理员身份。
 3. 完成后，双击安装目录中的 **`Setup-MCP.cmd`**，查看中文接入说明和这台电脑的 `mcp-config.json`。
 4. 在 Agent 的 MCP 设置中导入配置，或只合并 `mcpServers.outlook-local` 条目，保留已有设置。使用配置表单的客户端，按说明填写 stdio 的 command、args、env。
@@ -203,7 +203,7 @@ COM 模式下，服务应在与 Outlook **相同的 Windows 用户、交互式�
 | `read` | `outlook_read` | 单封邮件及分页正文 |
 | `attachments` | `outlook_attachments` | 附件名称、类型、大小、序号 |
 | `read_attachment` / `download` | `outlook_read_attachment` | 分块读取附件；CLI download 合并并保存文件 |
-| `attachment-text` | `outlook_attachment_text` | 提取附件文字（文本、PDF、DOCX、XLSX），不返回原始字节 |
+| `attachment-text` | `outlook_attachment_text` | 提取附件文字（文本、PDF、DOCX、XLSX），不返回原始字节。PDF 需要本机有 `pdftotext`；DOCX、XLSX 需要 Python 3.9+，Windows 会自动找 `py` 启动器和 python.org 安装位置，跳过微软商店的占位程序，也可用 `OUTLOOK_MAC_PYTHON` 指定 |
 | `context-bundle` | `outlook_context_bundle` | 按接收日期跨文件夹查找邮件，可选读取正文 |
 | `today-bundle` | `outlook_today_bundle` | 按新加坡时区列出今天或指定日期的邮件，可选读取正文 |
 | `messages-bundle` | `outlook_messages_bundle` | 批量读取最多 25 个邮件 ID 的正文与附件列表 |
