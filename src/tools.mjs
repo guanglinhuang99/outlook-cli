@@ -72,7 +72,7 @@ export const definitions = {
     headers: z.boolean().default(false).describe('Also return sent_at, internet_message_id and recipients with each address (slower on Windows).')
   }),
   attachments: define('List attachment metadata for a message, including 1-based attachment indices.', { id: opaqueId }),
-  read_attachment: define('Read raw attachment bytes as base64 chunks (up to 10 MiB per file). Follow next_offset; sha256 covers the whole file. To read the content as text use attachment_text.', {
+  read_attachment: define('Read raw attachment bytes as base64 chunks (up to 10 MiB per file). Follow next_offset; sha256 and size_bytes cover the whole file (on Windows the attachments list reports the slightly larger Outlook size, returned here as mapi_size_bytes). To read the content as text use attachment_text.', {
     id: opaqueId, index: z.number().int().min(1).max(10000), max_bytes: integer(1, 10485760, 10485760), byte_offset: integer(0, 10485760, 0), chunk_bytes: integer(1, 1048576, 65536)
   }),
   ...bundleWorkflows

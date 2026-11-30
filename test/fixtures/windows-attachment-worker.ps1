@@ -19,7 +19,8 @@ function Get-Mail($Id) {
     Add-Member -InputObject $accessor -MemberType ScriptMethod -Name GetProperty -Value {
         param($Tag); $script:propertyReads++; return ,$script:payload
     }
-    $attachment = [pscustomobject]@{ Type = 1; Size = $script:payload.Length; FileName = 'report.pdf'; PropertyAccessor = $accessor }
+    # Attachment.Size (PR_ATTACH_SIZE) includes MAPI properties, so it is larger than the file.
+    $attachment = [pscustomobject]@{ Type = 1; Size = $script:payload.Length + 300; FileName = 'report.pdf'; PropertyAccessor = $accessor }
     $attachments = [pscustomobject]@{ Count = 1; Attachment = $attachment }
     Add-Member -InputObject $attachments -MemberType ScriptMethod -Name Item -Value { param($Index); return ,$this.Attachment }
     return [pscustomobject]@{ Attachments = $attachments }
@@ -43,6 +44,12 @@ $one = Download 'mail-a'
 Assert-True ($script:propertyReads -eq 1) "a 3-chunk download read the attachment $($script:propertyReads) times"
 Assert-True ([Convert]::ToBase64String($one.bytes) -eq [Convert]::ToBase64String($script:payload)) 'downloaded bytes differ'
 Assert-True ($null -eq $script:attachmentCache) 'the last chunk did not release the cached bytes'
+Assert-True ($one.first.size_bytes -eq 250 -and $one.first.mapi_size_bytes -eq 550) 'size_bytes must be the file and mapi_size_bytes the listed size'
+
+# A file within max_bytes is read even though its MAPI size is a little over it.
+$withinLimit = Read-Attachment @{ id = 'mail-c'; index = 1; max_bytes = 260; chunk_bytes = 1000; byte_offset = 0 }
+Assert-True ($withinLimit.size_bytes -eq 250) 'MAPI overhead made a file within max_bytes fail'
+$script:propertyReads = 1
 
 # A new download starts at offset 0 and reads fresh bytes.
 $script:payload = [byte[]](2..251)

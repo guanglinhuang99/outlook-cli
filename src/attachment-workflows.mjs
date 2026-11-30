@@ -72,6 +72,22 @@ async function listedAttachments(pinned, params) {
   return listing;
 }
 
+// Windows COM lists Attachment.Size (PR_ATTACH_SIZE), the file plus MAPI properties. Its
+// chunks report that value as mapi_size_bytes next to the file's own size_bytes; every
+// other backend lists the exact file size.
+const mapiSizeAllowance = 65536;
+
+function matchesListedSize(part, attachment, listing) {
+  if (!Number.isSafeInteger(attachment.size_bytes)) return true;
+  if (part.mapi_size_bytes !== undefined) {
+    return Number.isSafeInteger(part.mapi_size_bytes) && part.mapi_size_bytes === attachment.size_bytes
+      && part.size_bytes <= part.mapi_size_bytes;
+  }
+  // A worker from before mapi_size_bytes: the file can only be smaller than its MAPI size.
+  if (listing.backend === 'com') return part.size_bytes <= attachment.size_bytes;
+  return part.size_bytes === attachment.size_bytes;
+}
+
 async function verifiedBytes(pinned, params, attachment, listing, maxBytes = fileLimit) {
   if (attachment.status && attachment.status !== 'cached_at_snapshot') {
     throw attachmentError('ATTACHMENT_NOT_CACHED', 'Attachment bytes are not cached');
@@ -79,7 +95,8 @@ async function verifiedBytes(pinned, params, attachment, listing, maxBytes = fil
   if (Object.hasOwn(attachment, 'type') && attachment.type !== 1) {
     throw attachmentError('UNSUPPORTED_ATTACHMENT', 'Attachment does not expose a by-value file');
   }
-  if (Number.isSafeInteger(attachment.size_bytes) && attachment.size_bytes > maxBytes) {
+  const listedLimit = listing.backend === 'com' ? maxBytes + mapiSizeAllowance : maxBytes;
+  if (Number.isSafeInteger(attachment.size_bytes) && attachment.size_bytes > listedLimit) {
     throw attachmentError(maxBytes < fileLimit ? 'BATCH_BYTE_LIMIT' : 'ATTACHMENT_TOO_LARGE',
       'Attachment exceeds the remaining byte limit');
   }
@@ -100,8 +117,9 @@ async function verifiedBytes(pinned, params, attachment, listing, maxBytes = fil
         || (listing.backend && part.backend !== listing.backend)
         || (listing.snapshot && part.snapshot !== listing.snapshot)
         || (attachment.filename && part.filename !== attachment.filename)
-        || (Number.isSafeInteger(attachment.size_bytes) && part.size_bytes !== attachment.size_bytes)
+        || !matchesListedSize(part, attachment, listing)
         || (first && (part.sha256 !== first.sha256 || part.size_bytes !== first.size_bytes
+          || part.mapi_size_bytes !== first.mapi_size_bytes
           || part.filename !== first.filename || part.backend !== first.backend || part.snapshot !== first.snapshot))) {
       throw attachmentError('ATTACHMENT_INTEGRITY_ERROR', 'Attachment identity or size changed while reading');
     }
