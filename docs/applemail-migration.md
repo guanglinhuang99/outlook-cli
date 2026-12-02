@@ -89,3 +89,23 @@ node bin/outlook.mjs calendar agenda --json '{"date":"2026-11-25","time_zone":"A
 连接的是当前用户的 macOS 日历数据。Outlook 账户的日程需已同步到 macOS Calendar。首次授权需在有图形会话的 Mini 上运行 `calendar authorize` 并授予完整日历访问；普通查询遇到权限缺失时会返回 `CALENDAR_AUTH_REQUIRED`。日程支持精确的 `calendar_ids`、日期范围、重复和全天事件、分页，以及显式开启的 `include_details`。
 
 Apple Mail CLI 中标记已读、旗标、移动、草稿和发送这类写操作不迁移：本工具只读本机缓存，需要时在 Outlook 中手动完成。
+
+## 在 Tailscale 内复用 Apple Mail 的 agent 配置
+
+在 Outlook 所在 Mac 上运行 `node bin/outlook.mjs mcp --profile search` 可启动兼容的 stdio 服务。它公开原名 `applemail_context_bundle`、`applemail_tool_search`、`applemail_tool_call`。保留 agent 原来的 MCP server 名称即可保留带命名空间的工具名。两套服务同时注册时，各用一个 server 名称。普通 `mcp` 命令继续提供原生 Outlook 工具。
+
+部署在 Mac mini 上时，Outlook MCP 随 macOS 用户登录自动启动。用户 LaunchAgent `com.outlook-cli.reader` 负责启动和恢复读信进程，`com.outlook-cli.remote-mcp` 负责监听私有 Unix socket，并为每个连接启动独立的 MCP 会话。两者均通过 `~/Applications/Outlook MCP Host.app` 运行。可用 `node bin/outlook.mjs status` 查看共享读信进程。
+
+远端 agent 继续通过 Tailscale SSH/stdio 访问 mini。远端命令为 `~/.local/bin/outlook-mcp`。仍使用旧 router 和旧地址的客户端可沿用原配置。旧地址 `~/.applemail-cli/mcp.sock` 现在链接到 `~/.outlook-cli/mcp.sock`。Apple Mail MCP 的 LaunchAgent 已停用。
+
+仓库中的 [启动配置模板和 SSH 入口](../macos/remote-mcp/) 对应上述部署。使用前，将 plist 模板中的 `@HOME@`、`@CHECKOUT@`、`@NODE@` 和 `@PYTHON@` 替换为本机用户目录、仓库目录、Node 和 Python 3.11+ 的绝对路径，并核对 `OUTLOOK_MAC_PROFILE`。用 `swiftc macos/mcp_host.swift -o OutlookMCPHost` 编译宿主，将可执行文件放在 `~/Applications/Outlook MCP Host.app/Contents/MacOS/`，将填好的 `Info.plist` 放在 `Contents/` 下，再用 `codesign --force --sign - "$HOME/Applications/Outlook MCP Host.app"` 签名。创建权限为 0700 的 `~/.outlook-cli`，将两个 LaunchAgent 模板保存为 `~/Library/LaunchAgents/` 下对应的 `.plist`，分别用 `launchctl bootstrap "gui/$(id -u)" <plist路径>` 加载。将可执行的 `outlook-mcp` 放入 `~/.local/bin/` 即可供 SSH 调用。
+
+现有读信流程可直接使用原参数。例如先用 `applemail_context_bundle` 传 `{"mode":"metadata","inboxOnly":true,"limit":5}`，再用 `applemail_tool_call` 传 `{"tool":"applemail_read","arguments":{"id":"<刚返回的 Outlook ID>"}}`。目录、邮件、附件、游标和知识库记录都要使用相应 Outlook 查询返回的值。Apple Mail 中单独保存的 preset 需要展开成目录和日期等筛选条件。
+
+- `knowledge_search`、`knowledge_status`、`knowledge_read`、`knowledge_source` 使用 Mac 上的 Outlook 私有归档。可用原生 `knowledge sync` 纳入指定邮件和附件。归档覆盖取决于纳入的记录，有正文缺失或截断时保留原始状态。Apple Mail/personal-kb 的账户 ID 和产品标签没有对应的 Outlook 索引字段。
+- `semantic_search`、`semantic_status` 查询 Outlook 本地向量索引。邮箱快照变更后，先在 mini 的项目目录运行 `node bin/outlook.mjs semantic sync --json '{"folder":"all","scan_limit":100}'`，再重试检索。结果附带扫描范围和正文覆盖信息。
+- `calendar_status`、`calendars`、`agenda` 通过 Outlook 自己的 EventKit helper 读取 macOS 日历。远端查询使用 Outlook MCP Host 的权限。在 mini 上运行以下命令可申请该宿主的日历权限，随后通过 MCP 查询 `calendar_status` 应显示 `fullAccess`。
+
+  ```sh
+  open -n -a "$HOME/Applications/Outlook MCP Host.app" --args authorize-calendar
+  ```

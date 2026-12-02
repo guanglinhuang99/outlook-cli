@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.guanglinhuang99.outlook-cli.mcp-host</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>OUTLOOK_MAC_PROFILE</key>
+		<string>@HOME@/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles/Main Profile</string>
+		<key>OUTLOOK_MAC_PYTHON</key>
+		<string>@PYTHON@</string>
+	</dict>
+	<key>Label</key>
+	<string>com.outlook-cli.remote-mcp</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@HOME@/Applications/Outlook MCP Host.app/Contents/MacOS/OutlookMCPHost</string>
+		<string>session</string>
+	</array>
+	<key>Sockets</key>
+	<dict>
+		<key>Listeners</key>
+		<dict>
+			<key>SockPathMode</key>
+			<integer>384</integer>
+			<key>SockPathName</key>
+			<string>@HOME@/.outlook-cli/mcp.sock</string>
+		</dict>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/dev/null</string>
+	<key>inetdCompatibility</key>
+	<dict>
+		<key>Wait</key>
+		<false/>
+	</dict>
+</dict>
+</plist>

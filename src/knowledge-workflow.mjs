@@ -393,6 +393,44 @@ function searchable(record) {
     record.content.filename, record.content.text].filter(value => typeof value === 'string').join('\n');
 }
 
+function scopeBoundary(value, field) {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || value.length > 64 || value.includes('\0')) {
+    fail('INVALID_ARGUMENT', `${field} must be a date or an ISO timestamp with timezone`);
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00+08:00` : value;
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized)) {
+    fail('INVALID_ARGUMENT', `${field} must include an explicit timezone`);
+  }
+  const epoch = Date.parse(normalized);
+  if (!Number.isFinite(epoch)) fail('INVALID_ARGUMENT', `${field} is not a valid date`);
+  return { value, epoch };
+}
+
+function scopedEntries(archive, params = {}) {
+  const start = scopeBoundary(params.start, 'start');
+  const end = scopeBoundary(params.end, 'end');
+  if (start && end && start.epoch >= end.epoch) fail('INVALID_ARGUMENT', 'start must be earlier than end');
+  const subjectContains = params.subjectContains;
+  if (subjectContains !== undefined && (typeof subjectContains !== 'string' || subjectContains.length > 12000 || subjectContains.includes('\0'))) {
+    fail('INVALID_ARGUMENT', 'subjectContains must be a string of at most 12000 characters');
+  }
+  const needle = subjectContains?.toLocaleLowerCase() ?? '';
+  const entries = [...archive.records.values()].filter(entry => {
+    const record = entry.record;
+    const received = Date.parse(record.metadata?.received_at ?? '');
+    if (start && (!Number.isFinite(received) || received < start.epoch)) return false;
+    if (end && (!Number.isFinite(received) || received >= end.epoch)) return false;
+    if (needle && !String(record.metadata?.subject ?? '').toLocaleLowerCase().includes(needle)) return false;
+    return true;
+  });
+  return { entries, scope: {
+    ...(start ? { start: start.value } : {}),
+    ...(end ? { end: end.value } : {}),
+    ...(subjectContains !== undefined ? { subjectContains } : {})
+  } };
+}
+
 async function providerFor({ createAppleProvider, env }) {
   const provider = await createAppleProvider({ env });
   if (typeof provider?.model !== 'string' || !provider.model || typeof provider.digest !== 'string' ||
@@ -456,7 +494,11 @@ async function search(archive, params, options) {
     fail('INVALID_ARGUMENT', 'Provide a query of 1 to 500 characters, a valid kind and a valid search mode');
   }
   const limit = number(params.limit, 'limit', 20, 100);
-  const candidates = [...archive.records.values()].filter(entry => kind === 'all' || entry.record.kind === kind);
+  const scoped = scopedEntries(archive, params);
+  if (params.subjectContains !== undefined && kind === 'attachment' && params.subjectContains) {
+    fail('INVALID_ARGUMENT', 'subjectContains can only be used with kind=mail');
+  }
+  const candidates = scoped.entries.filter(entry => kind === 'all' || entry.record.kind === kind);
   let provider, queryVector, semanticError;
   if (mode !== 'literal' && candidates.some(entry => entry.embedding)) {
     try {
@@ -497,11 +539,25 @@ async function search(archive, params, options) {
   }
   hits.sort((a, b) => b.score - a.score || (b.received_at ?? '').localeCompare(a.received_at ?? '') ||
     a.archive_id.localeCompare(b.archive_id));
+  const items = hits.slice(0, limit);
+  if (items.some(item => item.kind === 'attachment')) {
+    const parentArchives = new Map();
+    for (const { record } of archive.records.values()) {
+      if (record.kind !== 'mail') continue;
+      const key = record.source.message_id;
+      const parents = parentArchives.get(key) ?? [];
+      parents.push({ mail_id: record.archive_id });
+      parentArchives.set(key, parents);
+    }
+    for (const item of items) {
+      if (item.kind === 'attachment') item.source_occurrences = parentArchives.get(item.source.message_id) ?? [];
+    }
+  }
   return {
-    mode, kind, ...archiveScopes(candidates.map(entry => entry.record)), scanned: candidates.length, matches: hits.length,
+    mode, kind, ...scoped.scope, ...archiveScopes(candidates.map(entry => entry.record)), scanned: candidates.length, matches: hits.length,
     semantic_coverage: mode === 'literal' ? null : { eligible: candidates.length, indexed: embedded,
       complete: embedded === candidates.length, ...(semanticError ? { error: semanticError } : {}) },
-    items: hits.slice(0, limit)
+    items
   };
 }
 
@@ -591,15 +647,16 @@ export async function runKnowledgeWorkflow(action, params = {}, {
         .map(({ id, index, code }) => ({ id, index, code })),
       complete: bundle.complete, semantic: embedding };
   }
-  const fields = { status: [], search: ['query', 'kind', 'mode', 'limit'], read: ['archive_id'],
+  const fields = { status: ['start', 'end', 'subjectContains', 'performance'], search: ['query', 'kind', 'mode', 'limit', 'start', 'end', 'subjectContains', 'performance'], read: ['archive_id'],
     source: ['archive_id'], export: ['ids', 'out_dir'] };
   if (!Object.hasOwn(fields, action)) fail('INVALID_ARGUMENT', 'Unknown knowledge action');
   shape(params, fields[action]);
   const directory = await privateDirectory(stateDir, false, assertSafePath);
   const archive = await readArchive(directory);
   if (action === 'status') {
-    const entries = [...archive.records.values()];
-    return { backend: BACKEND, ...archiveScopes(entries.map(entry => entry.record)),
+    const scoped = scopedEntries(archive, params);
+    const entries = scoped.entries;
+    return { backend: BACKEND, ...scoped.scope, ...archiveScopes(entries.map(entry => entry.record)),
       count: entries.length, index_bytes: archive.bytes,
       text_available: entries.filter(entry => entry.record.content.available).length,
       embedded: entries.filter(entry => entry.embedding).length,

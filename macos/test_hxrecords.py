@@ -529,6 +529,31 @@ class HxRecordTests(unittest.TestCase):
         self.assertEqual(parsed["evidence"]["owner_reference_types"], [202])
         self.assertEqual(parsed["evidence"]["owner_references"], [owner])
 
+    def unbounded_name_frame(self, name: str, path: str) -> Frame:
+        # Outlook 16.114 layout: binary bytes end directly against the display
+        # name, so there is no UTF-16 boundary before it.
+        owner = 0x3344556677889900
+        payload = (struct.pack("<H", 201) + b"\0" * 8 + struct.pack("<Q", owner)
+                   + bytes.fromhex("a60e480e910ea601") + wide(name) + wide(path))
+        return next(iter_frames(SimpleNamespace(offset=0, data=serialized_frame(362, 0xA1, payload))))
+
+    def test_unbounded_display_name_is_recovered_when_it_reduces_to_cache_name(self):
+        frame = self.unbounded_name_frame(
+            "财务运营需求汇总(11月) .xlsx", "~/Files/S0/2/Attachments/0/_________11___[245510].xlsx")
+        self.assertEqual(parse_attachment(frame)["name"], "财务运营需求汇总(11月) .xlsx")
+
+    def test_unbounded_name_with_no_break_space_is_recovered(self):
+        frame = self.unbounded_name_frame("02\xa0协议_HK1021.docx", "~/Files/S0/2/Attachments/0/02____HK1021[1].docx")
+        self.assertEqual(parse_attachment(frame)["name"], "02\xa0协议_HK1021.docx")
+
+    def test_unbounded_name_that_does_not_reduce_to_cache_name_stays_unnamed(self):
+        frame = self.unbounded_name_frame("合同.pdf", "~/Files/S0/2/Attachments/0/__x[7].pdf")
+        self.assertIsNone(parse_attachment(frame)["name"])
+
+    def test_cache_name_without_id_suffix_stays_unnamed(self):
+        frame = self.unbounded_name_frame("合同.pdf", "~/Files/S0/2/Attachments/0/__.pdf")
+        self.assertIsNone(parse_attachment(frame)["name"])
+
     def test_same_filename_with_different_owners_stays_frame_local(self):
         first = attachment_frame(
             0xF1,

@@ -2,6 +2,9 @@
   "_comment": "Next step for every error code an agent can receive. Shared by the Node service, CLI, MCP adapters and the native macOS MCP server. test/error-hints.test.mjs fails when a code in the source has no entry here.",
   "default": "Retry once. If the same error repeats, stop and report the code and message to the user.",
   "codes": {
+    "UNKNOWN_TOOL": "Use applemail_tool_search to discover available Outlook capabilities.",
+    "UNSUPPORTED_OPERATION": "Choose a supported capability from applemail_tool_search.",
+    "UNSUPPORTED_SCOPE": "Use a scope supported by this Outlook index or select the source through the local mailbox tools.",
     "INVALID_ARGUMENT": "Fix the argument named in the message and call again; retrying unchanged will fail again.",
     "INVALID_ID": "The ID is unknown or out of date. List messages or folders again and use an ID from the new result.",
     "INVALID_CHECKPOINT": "The checkpoint is damaged or from another scope. Start again without a checkpoint.",
@@ -83,6 +86,7 @@
 
     "MAC_PROFILE_UNAVAILABLE": "Outlook for Mac mail data was not found or there are several accounts. Open Outlook once and let it sync; with several accounts set OUTLOOK_MAC_PROFILE and restart the service.",
     "MAC_CACHE_ERROR": "The local Outlook cache could not be read right now. Wait a minute and retry; if it repeats, restart the service.",
+    "MAC_CACHE_ACCESS_DENIED": "In macOS Privacy & Security, allow the app running the reader to access the Outlook cache, then restart that reader. For the login service, the app is Outlook MCP Host.",
     "CACHE_NOT_READY": "Outlook has not finished saving the mailbox on this Mac. Make sure Outlook is open, wait a few minutes and retry.",
     "CACHE_REFRESHING": "Newer mail is being added in the background. Use these results now; repeat the request in a minute for the latest mail.",
     "CACHE_INTEGRITY_ERROR": "Local cached data failed an integrity check. Wait a minute for Outlook to finish syncing and retry.",
@@ -113,6 +117,8 @@
     "CALENDAR_AUTH_UNAVAILABLE": "Calendar access can only be granted from a logged-in Mac session. Ask the user to run outlook-local calendar authorize there.",
     "CALENDAR_NOT_FOUND": "The calendar ID is unknown. List calendars again and use an ID from the new result.",
     "CALENDAR_INVALID_EVENT": "An event could not be read. Narrow the date range to skip it.",
+    "CALENDAR_INVALID_REQUEST": "Fix the calendar option named in the message and call the same calendar tool again.",
+    "CALENDAR_NATIVE_ERROR": "The local EventKit helper returned an unexpected calendar error. Retry once; if it repeats, report the code and message.",
     "CALENDAR_QUERY_TOO_LARGE": "The date range has too many events. Use a shorter range.",
     "CALENDAR_TIMEOUT": "The calendar did not answer in time. Use a shorter date range and retry.",
 

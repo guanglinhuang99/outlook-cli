@@ -122,7 +122,7 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local knowledge status|sync|search|read|source|export|bundle [--json '<JSON object>' | --json-file <file|->]
   outlook-local calendar status|calendars|agenda|authorize [--json '<JSON object>' | --json-file <file|->]
   outlook-local semantic sync|search|status [--json '<JSON object>' | --json-file <file|->]
-  outlook-local mcp              MCP stdio adapter; starts the service on demand
+  outlook-local mcp [--profile full|search] [--require-running]   MCP stdio adapter
   outlook-local mcp-config       Print MCP stdio configuration (no secrets)
   outlook-local rpc <operation> --json '<JSON object>'
   outlook-local serve            Run service in foreground
@@ -290,6 +290,13 @@ async function main() {
     return print({ mcpServers: { 'outlook-local': { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp'], env: { OUTLOOK_LOCAL_STATE_DIR: runtimeDir, ...carried } } } });
   }
   if (command === 'serve') {
+    // A login job can arrive while an already authenticated CLI reader is
+    // serving agents. Let it finish before taking ownership of the port.
+    if (process.env.OUTLOOK_WAIT_FOR_READER === '1') {
+      while (await request('/status', undefined, { timeoutMs: 1500 }).then(() => true, () => false)) {
+        await delay(2000);
+      }
+    }
     const { startService } = await import('../src/service.mjs');
     const service = await startService();
     const close = () => { void service.close(); };
@@ -299,10 +306,17 @@ async function main() {
     return;
   }
   if (command === 'mcp') {
+    const { values } = parseArgs({ args, options: {
+      profile: { type: 'string', default: 'full' }, 'require-running': { type: 'boolean', default: false }
+    } });
+    const { profile } = values;
+    if (!['full', 'search'].includes(profile)) throw new Error('--profile must be full or search');
     const { createMcp } = await import('../src/mcp.mjs');
     const { StdioServerTransport } = await import('@modelcontextprotocol/server/stdio');
-    const server = createMcp(callStarting, { workflows: {
-      call: callFull, readState: readStateStarting, stateDir: path.join(runtimeDir, 'read-parity')
+    const rpc = values['require-running'] ? call : callStarting;
+    const server = createMcp(rpc, { profile, workflows: {
+      call: (name, params, options) => rpc(name, withFullDetail(name, params), options),
+      readState: values['require-running'] ? readState : readStateStarting, stateDir: path.join(runtimeDir, 'read-parity')
     } });
     await server.connect(new StdioServerTransport());
     process.stdin.once('end', () => { void server.close(); });

@@ -1,0 +1,952 @@
+[
+  {
+    "name": "applemail_semantic_search",
+    "description": "Search the locally indexed Outlook mail bodies by meaning / 语义搜索. Results carry Outlook message IDs and verified cache coverage.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 10
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_semantic_status",
+    "description": "Read the local Outlook semantic index scope, last update and body coverage.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_knowledge_search",
+    "description": "Search Outlook archive evidence using literal, semantic or hybrid matching. Use the returned mail_id with knowledge_read or knowledge_source.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "accountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "start": {
+          "type": "string",
+          "description": "Inclusive received boundary: YYYY-MM-DD at midnight in the Beijing time (Asia/Shanghai, UTC+8), or ISO timestamp with explicit timezone."
+        },
+        "end": {
+          "type": "string",
+          "description": "Exclusive received boundary: YYYY-MM-DD at midnight in the Beijing time (Asia/Shanghai, UTC+8), or ISO timestamp with explicit timezone."
+        },
+        "subjectContains": {
+          "type": "string"
+        },
+        "productId": {
+          "type": "string"
+        },
+        "performance": {
+          "type": "boolean"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "mail",
+            "attachment"
+          ],
+          "default": "mail"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "literal",
+            "semantic",
+            "hybrid"
+          ],
+          "default": "hybrid"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 10
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_knowledge_status",
+    "description": "Read coverage of the Outlook private archive, including body and attachment evidence indexed on this Mac.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "accountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "start": {
+          "type": "string",
+          "description": "Inclusive received boundary: YYYY-MM-DD at midnight in the Beijing time (Asia/Shanghai, UTC+8), or ISO timestamp with explicit timezone."
+        },
+        "end": {
+          "type": "string",
+          "description": "Exclusive received boundary: YYYY-MM-DD at midnight in the Beijing time (Asia/Shanghai, UTC+8), or ISO timestamp with explicit timezone."
+        },
+        "subjectContains": {
+          "type": "string"
+        },
+        "productId": {
+          "type": "string"
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_knowledge_read",
+    "description": "Read archived Outlook mail or attachment evidence by its archive ID. Preserve text availability and truncation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_knowledge_source",
+    "description": "Return source metadata and hashes for the Outlook knowledge archive ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 10
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_calendar_status",
+    "description": "Read macOS Calendar authorization/helper status without prompting. 日历权限状态; no calendar writes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_calendars",
+    "description": "List locally synchronized macOS calendars and their account sources. 日历列表; use exact returned IDs to select calendars. Read-only; requires Calendar permission.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_agenda",
+    "description": "Read calendar events / schedule / 日程会议 via EventKit, including recurring occurrences and all-day events. Defaults to today in the Beijing time (Asia/Shanghai, UTC+8). Use date OR inclusive fromDate+toDate OR days (from today), max 366 days. Filter by exact calendar IDs and literal title/location query. includeDetails adds notes/attendees. Canceled events are excluded by status unless includeCanceled=true. Follow nextCursor until complete; restart if live schedule changed. No writes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 366
+        },
+        "calendarIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 100
+        },
+        "query": {
+          "type": "string"
+        },
+        "includeDetails": {
+          "type": "boolean"
+        },
+        "includeCanceled": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_messages_bundle",
+    "description": "Expand selected message IDs in one batch; cleaned bodies and explicitly selected attachment texts share a text budget.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 50
+        },
+        "bodyMaxChars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "textBudgetChars": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 100000
+        },
+        "attachmentRequests": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "attachmentId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "attachmentId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "attachmentTextMaxChars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_status",
+    "description": "Check the Outlook mailbox cache connection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_doctor",
+    "description": "Check availability and coverage of the Outlook mailbox reader.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_accounts",
+    "description": "List verified Outlook stores.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_folders",
+    "description": "List mail folders/mailboxes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_list",
+    "description": "List index metadata with combined filters, previews and stable cursor pagination. Follow nextCursor until complete=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "searchField": {
+          "type": "string",
+          "enum": [
+            "all",
+            "subject",
+            "sender",
+            "summary"
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "inboxOnly": {
+          "type": "boolean"
+        },
+        "performance": {
+          "type": "boolean"
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_search",
+    "description": "Search subject/sender/index summary with date and folder filters. Use paged=true for items/nextCursor/complete; otherwise retains the legacy array. This is not full-body search.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "searchField": {
+          "type": "string",
+          "enum": [
+            "all",
+            "subject",
+            "sender",
+            "summary"
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "inboxOnly": {
+          "type": "boolean"
+        },
+        "performance": {
+          "type": "boolean"
+        },
+        "paged": {
+          "type": "boolean"
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_read",
+    "description": "Read cached Outlook headers, message text and attachment metadata.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_message_bundle",
+    "description": "Read one optimized Agent bundle. Defaults to cleaned body and lazy conversation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "includeConversation": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "full"
+          ]
+        },
+        "bodyMode": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "raw"
+          ]
+        },
+        "bodyMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "includeAttachmentText": {
+          "type": "boolean"
+        },
+        "attachmentTextMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_today_bundle",
+    "description": "Read an optimized batch of today messages in one tool call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "full"
+          ]
+        },
+        "bodyMode": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "raw"
+          ]
+        },
+        "bodyMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "includeAttachmentText": {
+          "type": "boolean"
+        },
+        "attachmentTextMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_folder_bundle",
+    "description": "Read filtered mail; level=metadata skips MIME, while summary/full parse bodies. Follow nextCursor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "searchField": {
+          "type": "string",
+          "enum": [
+            "all",
+            "subject",
+            "sender",
+            "summary"
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "inboxOnly": {
+          "type": "boolean"
+        },
+        "performance": {
+          "type": "boolean"
+        },
+        "contextBudgetChars": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 100000
+        },
+        "perMessageChars": {
+          "type": "integer",
+          "minimum": 250,
+          "maximum": 4000
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "metadata",
+            "summary",
+            "full"
+          ]
+        },
+        "bodyMode": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "raw"
+          ]
+        },
+        "bodyMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "includeAttachmentText": {
+          "type": "boolean"
+        },
+        "attachmentTextMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_context_bundle",
+    "description": "Find cached Outlook mail by keyword, date and folder. Use metadata mode for previews, context mode for message text. Follow nextCursor to continue.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "searchField": {
+          "type": "string",
+          "enum": [
+            "all",
+            "subject",
+            "sender",
+            "summary"
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "inboxOnly": {
+          "type": "boolean"
+        },
+        "performance": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "metadata",
+            "context"
+          ]
+        },
+        "preset": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "contextBudgetChars": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 100000
+        },
+        "perMessageChars": {
+          "type": "integer",
+          "minimum": 250,
+          "maximum": 4000
+        },
+        "includeNewContent": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_task_bundle",
+    "description": "Deterministically pre-filter folder messages for actionable, risk, unread, or folder-summary workflows.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "actionable",
+            "risk",
+            "unread",
+            "folder-summary"
+          ]
+        },
+        "account": {
+          "type": "string"
+        },
+        "mailbox": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "date": {
+          "type": "string"
+        },
+        "fromDate": {
+          "type": "string"
+        },
+        "toDate": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "full"
+          ]
+        },
+        "bodyMaxChars": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "performance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_conversation",
+    "description": "Find related messages using Message-ID, In-Reply-To, and References with normalized-subject fallback.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_attachments",
+    "description": "List attachment metadata for a message.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "applemail_attachment_text",
+    "description": "Read text from an explicitly selected cached Outlook attachment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "maxChars": {
+          "type": "integer",
+          "minimum": 100
+        }
+      },
+      "required": [
+        "id",
+        "attachmentId"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/nc -U "$HOME/.outlook-cli/mcp.sock"

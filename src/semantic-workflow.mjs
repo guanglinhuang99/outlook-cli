@@ -386,14 +386,26 @@ async function synchronize(call, embeddings, stateDir, scope) {
   return { ...report(index), snapshot_verified: true, reused_embeddings: reused };
 }
 
-async function search(call, embeddings, index, query, limit) {
+function scopeWithinIndex(requested, indexed) {
+  // A semantic index can answer a narrower request when it was built over all
+  // folders and an unbounded date range. A request that would widen the pinned
+  // index remains a scope mismatch and must be synchronized first.
+  if (requested.folder !== indexed.folder && indexed.folder !== 'all') return false;
+  if (requested.include_subfolders && !indexed.include_subfolders) return false;
+  if (indexed.from_date && (!requested.from_date || requested.from_date < indexed.from_date)) return false;
+  if (indexed.to_date && (!requested.to_date || requested.to_date > indexed.to_date)) return false;
+  return true;
+}
+
+async function search(call, embeddings, index, query, limit, eligibleIds = null) {
   if (!sameModel(index.model, embeddings.identity)) {
     fail('SEMANTIC_MODEL_CHANGED', 'The configured local model differs from the index model; run semantic sync again');
   }
   if ((await pageFor(call, index.scope, 1)).snapshot !== index.snapshot) {
     fail('SEMANTIC_INDEX_STALE', 'The local mailbox snapshot changed; run semantic sync again');
   }
-  const indexed = index.records.filter(row => row.vector);
+  const eligible = eligibleIds ? new Set(eligibleIds) : null;
+  const indexed = index.records.filter(row => row.vector && (!eligible || eligible.has(row.id)));
   if (!indexed.length) return { ...report(index), snapshot_verified: true, items: [], skipped_unverifiable: 0 };
   const [queryVector] = await embeddings.embed([query]);
   if (indexed.some(row => row.vector.length !== queryVector.length)) {
@@ -445,8 +457,17 @@ export async function runSemanticWorkflow(action, params = {}, {
   const limit = checkedInteger(params.limit, 'limit', 10, 50);
   const index = await readIndex(stateDir);
   if (!index) fail('SEMANTIC_INDEX_REQUIRED', 'Run semantic sync for this mailbox scope first');
-  if (JSON.stringify(scopeOptions(params, index.scope)) !== JSON.stringify(index.scope)) {
+  const requestedScope = scopeOptions(params, index.scope);
+  if (!scopeWithinIndex(requestedScope, index.scope)) {
     fail('SEMANTIC_SCOPE_CHANGED', 'The requested mailbox scope differs from the index; run semantic sync for this scope');
   }
-  return search(call, await embeddingsFor(env, fetchImpl, stateDir, createAppleProvider), index, query, limit);
+  let eligibleIds = null;
+  if (JSON.stringify(requestedScope) !== JSON.stringify(index.scope)) {
+    const scanned = await scan(call, { ...requestedScope, scan_limit: MAX_SCAN });
+    if (scanned.snapshot !== index.snapshot) {
+      fail('SEMANTIC_INDEX_STALE', 'The local mailbox snapshot changed; run semantic sync again');
+    }
+    eligibleIds = scanned.ids;
+  }
+  return search(call, await embeddingsFor(env, fetchImpl, stateDir, createAppleProvider), index, query, limit, eligibleIds);
 }

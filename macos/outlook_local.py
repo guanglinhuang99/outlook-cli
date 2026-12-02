@@ -32,7 +32,7 @@ from hxrecords import (entry_ids, file_references, iter_frames, normalize_subjec
                        parse_person, person_parent)
 
 
-VERSION = 22
+VERSION = 23
 MAX_BODY = 64 * 1024 * 1024
 MAX_ATTACHMENT = 256 * 1024 * 1024
 MAX_IN_MEMORY_SOURCE = 64 * 1024**2
@@ -694,6 +694,12 @@ def make_snapshot(args):
             except ValueError as error:
                 if "insufficient scratch space" in str(error):
                     raise
+            except PermissionError as error:
+                if error.filename == str(source):
+                    denied = ValueError("macOS denied this reader access to the Outlook mail cache")
+                    denied.code = "MAC_CACHE_ACCESS_DENIED"
+                    raise denied from error
+                raise
             except OSError:
                 pass
             if source_map is not None:

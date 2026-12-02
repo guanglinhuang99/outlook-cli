@@ -593,8 +593,39 @@ def file_references(frame):
         except (ValueError, UnicodeError):
             continue
         previous = preceding_fields(frame.data, start, 2)
-        found.append({"path": value, "name": previous[-1] if previous else None})
+        name = previous[-1] if previous else _name_matching_cache_file(frame.data, start, value)
+        found.append({"path": value, "name": name})
     return found
+
+
+CACHE_FILE_NAME = re.compile(r"(?P<stem>.*)\[\d+\](?P<ext>\.[^./\[\]]*)?\Z", re.S)
+CACHE_SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+def _name_matching_cache_file(data, path_start, path):
+    """Recover a display name stored without a leading field boundary.
+
+    Outlook names cached files ``<stem>[<id>]<ext>``, with every character
+    outside [A-Za-z0-9._-] replaced by '_'. The display name sits right
+    before the path, so take exactly that many UTF-16 units and accept them
+    only when they reduce to the cache name; anything else stays unnamed.
+    """
+    match = CACHE_FILE_NAME.match(path.rsplit("/", 1)[-1])
+    if not match or path_start < 2 or data[path_start - 2:path_start] != b"\0\0":
+        return None
+    expected = match["stem"] + (match["ext"] or "")
+    start = path_start - 2 - 2 * len(expected)
+    if not expected or start < 0:
+        return None
+    try:
+        candidate = data[start:path_start - 2].decode("utf-16le", errors="strict")
+    except UnicodeError:
+        return None
+    if "\0" in candidate or not clean_text(candidate):
+        return None
+    if "".join(c if c in CACHE_SAFE else "_" for c in candidate) != expected:
+        return None
+    return candidate
 
 
 def parse_attachment(frame):

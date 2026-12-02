@@ -134,6 +134,29 @@ test('semantic ranking verifies each returned body against its pinned cache ID',
   assert.equal(changed.skipped_unverifiable, 1);
 });
 
+test('semantic search narrows an all-folder index by folder and date before ranking', async t => {
+  const f = await fixture(t);
+  await runSemanticWorkflow('sync', { folder: 'all', include_subfolders: true, scan_limit: 5 }, f.options);
+  const baseCall = f.options.call;
+  f.options.call = async (method, args) => {
+    if (method === 'context_bundle' && args.folder === 'sent') {
+      assert.equal(args.from_date, '2026-11-18');
+      return {
+        backend: 'mac-cache', snapshot: originalSnapshot, total_matched: 1, complete: true,
+        items: [{ id: 'invoice_id', subject: '账单' }], next_cursor: null,
+        date_filter_incomplete: false, received_time_unknown: 0
+      };
+    }
+    return baseCall(method, args);
+  };
+  const result = await runSemanticWorkflow('search', {
+    query: 'reimburse expenses', folder: 'sent', from_date: '2026-11-18', limit: 5
+  }, f.options);
+  assert.deepEqual(result.items.map(item => item.id), ['invoice_id']);
+  assert.equal(result.items[0].verified_current, true);
+  assert.equal(result.snapshot_verified, true);
+});
+
 test('a new snapshot requires sync, which reuses embeddings by exact verified content', async t => {
   const f = await fixture(t);
   await runSemanticWorkflow('sync', {}, f.options);
