@@ -96,19 +96,18 @@ try {
         $ErrorActionPreference = $savedPreference
         if ($oldExit -eq 0) { Write-Host 'Stopping the previous service...'; Run-Node @((Join-Path $target 'bin\outlook.mjs'), 'stop') }
     }
-    if (-not $NoStart) {
-        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
-        try { $probe.Start() } catch {
-            # Leave the other program alone and name a port that is free right now.
-            $free = $null
-            for ($candidate = $Port + 1; $candidate -le [Math]::Min(65535, $Port + 50) -and $null -eq $free; $candidate++) {
-                $test = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $candidate)
-                try { $test.Start(); $free = $candidate } catch { } finally { $test.Stop() }
-            }
-            $suggestion = if ($free) { "install.cmd -Port $free" } else { 'install.cmd -Port <a free port>' }
-            throw "Port $Port is already used by another program. Leave it running and run the installer again on a free port: $suggestion"
-        } finally { $probe.Stop() }
-    }
+    # Check even with -NoStart, so a later start does not fail on a busy port.
+    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+    try { $probe.Start() } catch {
+        # Leave the other program alone and name a port that is free right now.
+        $free = $null
+        for ($candidate = $Port + 1; $candidate -le [Math]::Min(65535, $Port + 50) -and $null -eq $free; $candidate++) {
+            $test = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $candidate)
+            try { $test.Start(); $free = $candidate } catch { } finally { $test.Stop() }
+        }
+        $suggestion = if ($free) { "install.cmd -Port $free" } else { 'install.cmd -Port <a free port>' }
+        throw "Port $Port is already used by another program. Leave it running and run the installer again on a free port: $suggestion"
+    } finally { $probe.Stop() }
     Write-Utf8 $markerPath ($marker | ConvertTo-Json)
     Write-Host '[1/5] Installing application files...'
     # macos\attachment_text.py also extracts Word and Excel text on Windows.
@@ -188,7 +187,7 @@ set "OUTLOOK_LOCAL_PORT=$Port"
     if ($LASTEXITCODE -ne 0) { throw 'MCP configuration generation failed.' }
     Write-Utf8 (Join-Path $target 'mcp-config.json') ($mcp -join "`n")
     $mcpGuide = Get-Content -LiteralPath (Join-Path $target 'scripts\mcp-setup.txt') -Raw -Encoding UTF8
-    Write-Utf8 (Join-Path $target 'MCP-SETUP.txt') ($mcpGuide.Replace('__INSTALL_DIR__', $target).Replace('__NODE_PATH__', $script:node))
+    Write-Utf8 (Join-Path $target 'MCP-SETUP.txt') ($mcpGuide.Replace('__INSTALL_DIR__', $target).Replace('__NODE_PATH__', $script:node).Replace('__PORT__', [string]$Port))
     $showMcp = @'
 @echo off
 setlocal DisableDelayedExpansion

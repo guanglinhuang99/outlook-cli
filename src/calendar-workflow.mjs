@@ -14,7 +14,9 @@ const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Outlook CLI reads calendars and agendas you can access on this Mac.</string>
 </dict></plist>`;
 const authorizations = new Set(['not_determined', 'denied', 'restricted', 'full_access', 'write_only', 'unknown']);
-const defaults = { source: 'eventkit', data_scope: 'local_calendar_store' };
+const eventKitDefaults = { source: 'eventkit', data_scope: 'local_calendar_store' };
+const outlookDefaults = { source: 'outlook_com', data_scope: 'outlook_session' };
+const outlookMethods = { status: 'calendar_status', authorize: 'calendar_status', calendars: 'calendar_list', agenda: 'calendar_agenda' };
 const dayMs = 86400000;
 
 function calendarError(code, message) {
@@ -38,9 +40,58 @@ function buildHelper(stateDir) {
   });
 }
 
+// UTC instant of local midnight on a YYYY-MM-DD day in an IANA time zone.
+export function zonedDayStart(day, timeZone) {
+  const clock = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const offset = ms => {
+    const p = Object.fromEntries(clock.formatToParts(ms).map(({ type, value }) => [type, Number(value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  const wall = Date.parse(`${day}T00:00:00.000Z`);
+  const first = wall - offset(wall);
+  return wall - offset(first);
+}
+
+// Classic Outlook for Windows through the read-only PowerShell COM worker.
+// Each CLI call uses its own short-lived worker and ends it cleanly so the
+// worker releases Outlook the same way it does at service shutdown.
+async function readOutlookCom(request, createBridge) {
+  const { action, ...scope } = request;
+  const params = action === 'agenda' ? {
+    ...scope,
+    start_utc: new Date(zonedDayStart(scope.from_date, scope.time_zone)).toISOString(),
+    end_utc: new Date(zonedDayStart(scope.end_date_exclusive, scope.time_zone)).toISOString(),
+  } : {};
+  const bridge = await createBridge();
+  try {
+    return await bridge.call(outlookMethods[action], params);
+  } catch (error) {
+    if (error?.code) return { error: { code: error.code, message: error.message } };
+    throw error;
+  } finally {
+    const worker = bridge.worker;
+    if (worker && worker.exitCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 5000);
+        worker.once('exit', () => { clearTimeout(timer); resolve(); });
+        worker.stdin.end();
+      });
+    }
+    bridge.close();
+  }
+}
+
+async function defaultBridge() {
+  const { OutlookBridge } = await import('./bridge.mjs');
+  return new OutlookBridge({ enableWindowsFulltext: false });
+}
+
 async function readEventKit(request, stateDir) {
   if (process.platform !== 'darwin') {
-    throw calendarError('CALENDAR_UNAVAILABLE', 'Calendar commands require macOS EventKit');
+    throw calendarError('CALENDAR_UNAVAILABLE', 'Calendar commands require macOS EventKit or classic Outlook on Windows');
   }
   const helper = await buildHelper(stateDir);
   return new Promise((resolve, reject) => {
@@ -183,9 +234,18 @@ function sortItems(action, items, { legacy = false } = {}) {
   });
 }
 
+// The Windows worker warns when it started Outlook (sync may still be running).
+function warningsOf(result) {
+  return Array.isArray(result?.warnings) && result.warnings.length ? { warnings: result.warnings } : {};
+}
+
 export async function runCalendarWorkflow(action, params = {}, {
   stateDir = `${runtimeDir}-calendar`, now = new Date(), queryNative, legacy = false,
+  platform = process.platform, createBridge = defaultBridge,
 } = {}) {
+  // An injected queryNative stands in for the EventKit helper.
+  const outlook = !queryNative && !legacy && platform === 'win32';
+  const defaults = outlook ? outlookDefaults : eventKitDefaults;
   const paginationKeys = ['limit', 'cursor'];
   const allowed = {
     status: [],
@@ -197,7 +257,7 @@ export async function runCalendarWorkflow(action, params = {}, {
   if (!Object.hasOwn(allowed, action)) throw invalid('Unknown calendar action');
   if (!params || typeof params !== 'object' || Array.isArray(params)
       || Object.keys(params).some(key => !allowed[action].includes(key))) throw invalid('Unexpected calendar arguments');
-  const invoke = queryNative ?? (request => readEventKit(request, stateDir));
+  const invoke = queryNative ?? (outlook ? request => readOutlookCom(request, createBridge) : request => readEventKit(request, stateDir));
   async function query(request) {
     const result = await invoke(request);
     if (result?.error) throw calendarError(result.error.code, result.error.message);
@@ -206,13 +266,13 @@ export async function runCalendarWorkflow(action, params = {}, {
   if (action === 'status' || action === 'authorize') {
     const result = await query({ action });
     if (!authorizations.has(result?.authorization)) {
-      throw calendarError('CALENDAR_UNAVAILABLE', 'EventKit authorization status is unavailable');
+      throw calendarError('CALENDAR_UNAVAILABLE', 'Calendar authorization status is unavailable');
     }
     const authorization = result.authorization;
     if (action === 'authorize' && authorization !== 'full_access') {
       throw calendarError('CALENDAR_PERMISSION_DENIED', 'Full Calendar access was not granted');
     }
-    return { ...defaults, authorization, can_read: authorization === 'full_access' };
+    return { ...defaults, authorization, can_read: authorization === 'full_access', ...warningsOf(result) };
   }
   const limit = params.limit === undefined ? 50 : boundedInt(params.limit, 'limit', legacy && action === 'calendars' ? 4096 : 100);
   const cursor = parseCursor(params.cursor, { legacy });
@@ -228,7 +288,7 @@ export async function runCalendarWorkflow(action, params = {}, {
   const maxItems = legacy ? 10000 : 4096;
   if (!Array.isArray(result?.items) || result.items.length > maxItems
       || result.items.some(item => !item || typeof item !== 'object' || typeof item.id !== 'string')) {
-    throw calendarError('CALENDAR_UNAVAILABLE', 'Invalid items from the local EventKit helper');
+    throw calendarError('CALENDAR_UNAVAILABLE', 'Invalid items from the local calendar helper');
   }
   const allItems = sortItems(action, [...result.items], { legacy });
   const excludedCanceled = legacy && action === 'agenda' && scope.include_canceled !== true
@@ -248,6 +308,6 @@ export async function runCalendarWorkflow(action, params = {}, {
   return {
     ...defaults, ...scope, authorization: 'full_access', items: items.slice(offset, next),
     ...(legacy && action === 'agenda' ? { excluded_canceled: excludedCanceled } : {}),
-    total_count: items.length, complete, next_cursor: nextCursor,
+    total_count: items.length, complete, next_cursor: nextCursor, ...warningsOf(result),
   };
 }

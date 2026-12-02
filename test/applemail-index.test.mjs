@@ -130,6 +130,8 @@ test('semantic search maps all-mail and date scope, then reports no indexed resu
       calls.push([method, params]);
       return { backend: 'mac-cache', snapshot, items: [], total_matched: 0, complete: true };
     }),
+    // The provider default is Apple only on macOS; choose it explicitly.
+    env: { OUTLOOK_EMBEDDING_PROVIDER: 'apple' },
     createAppleProvider: async () => ({
       model: 'test-model', digest,
       embed: async inputs => inputs.map(() => [1, 0])

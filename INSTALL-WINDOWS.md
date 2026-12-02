@@ -52,6 +52,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -InstallDi
 
 正文搜索保留默认 `auto` 策略即可。结果的 `next_offset` 非空时继续翻页；`retry_required` 为 true 时重试当前页；`body_search_incomplete` 为 true 时说明结果不完整。原始邮件只读，不发送、删除、移动邮件或修改已读状态。
 
+日历通过经典版 Outlook 只读读取，新版 Outlook for Windows 不支持。不需要单独授权：
+
+```powershell
+.\outlook.cmd calendar status
+.\outlook.cmd calendar calendars
+.\outlook.cmd calendar agenda --json '{"date":"2026-12-03","time_zone":"Asia/Shanghai"}'
+.\outlook.cmd calendar agenda --json '{"days":7,"include_details":true}'
+```
+
+`calendars` 列出 Outlook 配置文件中每个邮箱的默认日历及其子日历，用返回的 `id` 填 `calendar_ids` 可只查指定日历。周期会议按每次发生分别返回。`include_details` 会额外返回地点、正文前 4096 字和参会人。只有在 Outlook 里以邮箱形式打开的共享日历才会出现在列表中。`source` 为 `outlook_com`，`time_zone` 字段是 Windows 时区名（如 `China Standard Time`）。
+
 本流程默认不设置登录自启，重启或注销后运行 `Start-Outlook.cmd`；明确需要登录自启时安装参数可加 `-AutoStart`。更多查询与分页规则见包内 `docs/agent-install-guide.md` 第 5 节；**本包用户跳过其中从 GitHub 安装源码的步骤。**
 
 ## 三、可直接转发给 Agent

@@ -7,7 +7,11 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { call, readState, root, runtimeDir } from '../src/runtime.mjs';
+import { call as serviceCall, readState, root, runtimeDir } from '../src/runtime.mjs';
+import { withFullDetail } from '../src/tools.mjs';
+
+// Smoke checks assert diagnostic fields (scanned, body.available), which compact output omits.
+const call = (method, params, options) => serviceCall(method, withFullDetail(method, params), options);
 import { toolNamesForPlatform } from '../src/mcp.mjs';
 
 let stage = 'platform';

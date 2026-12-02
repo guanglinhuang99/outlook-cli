@@ -25,6 +25,7 @@ install.cmd 已安装专用 Node.js、MCP 服务端依赖和 Outlook 读取程�
      mcp
    Environment / 环境变量：
      OUTLOOK_LOCAL_STATE_DIR=__INSTALL_DIR__\.runtime\service
+     OUTLOOK_LOCAL_PORT=__PORT__
 5. 保存后重新连接 MCP；客户端如有要求，重启客户端。
    TOML、YAML 或其他配置格式的客户端，请使用其 MCP 设置界面，
    将上述 command、args、env 填入对应字段，不能直接粘贴 JSON。
@@ -34,9 +35,10 @@ install.cmd 已安装专用 Node.js、MCP 服务端依赖和 Outlook 读取程�
 它会使用生成的配置启动 stdio 适配器，验证协议握手、工具列表，
 并通过 outlook_health 检查真实后台服务和邮箱后端，不读取邮件正文。
 成功时显示 "mcp": "ready"，backend 为 com 或 local。
-工具列表应包含 outlook_health、outlook_stores、outlook_folders、
-outlook_messages、outlook_search、outlook_today、outlook_read、outlook_attachments、
-outlook_read_attachment。可让 Agent 调用 outlook_health 做首次检查。
+工具列表应包含 13 个工具：outlook_health、outlook_stores、outlook_folders、
+outlook_messages、outlook_today、outlook_search、outlook_read、outlook_attachments、
+outlook_read_attachment、outlook_context_bundle、outlook_today_bundle、
+outlook_messages_bundle、outlook_attachment_text。可让 Agent 调用 outlook_health 做首次检查。
 
 四、常见问题
 - “后台服务不可用”：先运行 Start-Outlook.cmd，再运行 Test-MCP.cmd。

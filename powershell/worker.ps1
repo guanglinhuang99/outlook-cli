@@ -831,6 +831,189 @@ function Connect-Outlook {
     try { $script:session = Track ($script:application.GetNamespace('MAPI')) }
     catch { Release-OutlookApplication; throw }
 }
+# --- Calendar (classic Outlook). Calendar and event IDs are short hashes so
+# they fit the CLI's 512-character calendar_ids limit; a lookup re-lists
+# calendar folders instead of trusting a caller-supplied EntryID.
+function Calendar-Hash($Prefix, $Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$Text)) } finally { $sha.Dispose() }
+    return $Prefix + (-join ($bytes[0..15] | ForEach-Object { $_.ToString('x2') }))
+}
+function Limit-Text($Value, $Max) {
+    $text = [string]$Value
+    if ($text.Length -gt $Max) { return $text.Substring(0, $Max) }
+    return $text
+}
+function Calendar-Folders {
+    $found = [Collections.Generic.List[object]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $stores = Track ($script:session.Stores)
+    for ($i = 1; $i -le $stores.Count; $i++) {
+        $store = Track ($stores.Item($i))
+        $root = $null
+        # Archives, public folders and some PSTs have no default calendar.
+        try { $root = Track ($store.GetDefaultFolder(9)) } catch { continue }
+        if ($null -eq $root) { continue }
+        $storeId = [string]$store.StoreID
+        $storeName = ''
+        try { $storeName = [string]$store.DisplayName } catch { }
+        $pending = [Collections.Generic.Queue[object]]::new()
+        $pending.Enqueue(@($root, 0))
+        while ($pending.Count -gt 0 -and $found.Count -lt 512) {
+            $entry = $pending.Dequeue()
+            $folder = $entry[0]
+            $itemType = -1
+            try { $itemType = [int]$folder.DefaultItemType } catch { }
+            if ($itemType -eq 1) {
+                $id = Calendar-Hash 'cal_' ($storeId + '|' + [string]$folder.EntryID)
+                if ($seen.Add($id)) {
+                    $found.Add(@{ id = $id; folder = $folder; store_id = $storeId; store_name = $storeName; title = [string]$folder.Name })
+                }
+            }
+            if ($entry[1] -lt 8) {
+                try {
+                    $children = Track ($folder.Folders)
+                    for ($j = 1; $j -le $children.Count; $j++) { $pending.Enqueue(@((Track ($children.Item($j))), ($entry[1] + 1))) }
+                } catch { }
+            }
+        }
+    }
+    return ,$found
+}
+function Calendar-Row($Calendar) {
+    return @{
+        id = $Calendar.id
+        title = Limit-Text $Calendar.title 1024
+        source_id = Calendar-Hash 'store_' $Calendar.store_id
+        source_title = Limit-Text $Calendar.store_name 1024
+    }
+}
+function Calendar-Day($Value) {
+    return ([DateTime]$Value).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+}
+function Calendar-Event($Item, $Calendar, $StartUtc, $EndUtc, $Canceled, $IncludeDetails) {
+    $recurring = $false
+    try { $recurring = [bool]$Item.IsRecurring } catch { }
+    $timeZone = $null
+    try { $timeZone = [string]$Item.StartTimeZone.ID } catch { }
+    $allDay = [bool]$Item.AllDayEvent
+    $row = @{
+        id = Calendar-Hash 'evt_' ($Calendar.store_id + '|' + [string]$Item.EntryID)
+        calendar_id = $Calendar.id
+        title = Limit-Text $Item.Subject 1024
+        start_at = Iso-Date $StartUtc
+        end_at = Iso-Date $EndUtc
+        all_day = $allDay
+        time_zone = $timeZone
+        recurring = $recurring
+        canceled = $Canceled
+    }
+    # Every occurrence of a series shares one EntryID; the start tells them apart.
+    if ($recurring) { $row.occurrence_at = Iso-Date $StartUtc }
+    if ($allDay) {
+        $row.start_date = Calendar-Day $Item.Start
+        $row.end_date_exclusive = Calendar-Day $Item.End
+    }
+    if ($IncludeDetails) {
+        $location = ''
+        $notes = ''
+        try { $location = [string]$Item.Location } catch { }
+        try { $notes = [string]$Item.Body } catch { }
+        $attendees = [Collections.Generic.List[object]]::new()
+        $attendeeTotal = 0
+        $attendeeTruncated = $false
+        try {
+            $recipients = Track ($Item.Recipients)
+            $attendeeTotal = [int]$recipients.Count
+            for ($i = 1; $i -le [Math]::Min($attendeeTotal, 50); $i++) {
+                $recipient = Track ($recipients.Item($i))
+                $name = ''
+                try { $name = [string]$recipient.Name } catch { }
+                $info = Recipient-Info $recipient
+                $address = if ($info -and $info.smtp_address) { $info.smtp_address } else { $null }
+                if (-not $address) { try { if ([string]$recipient.Address -match '@') { $address = [string]$recipient.Address } } catch { } }
+                $url = if ($address) { 'mailto:' + $address } else { '' }
+                if ($name.Length -gt 256 -or $url.Length -gt 1024) { $attendeeTruncated = $true }
+                $attendees.Add(@{ name = Limit-Text $name 256; url = Limit-Text $url 1024 })
+            }
+        } catch { }
+        $row.location = Limit-Text $location 1024
+        $row.notes = Limit-Text $notes 4096
+        $row.url = ''
+        $row.attendees = @($attendees.ToArray())
+        $row.details_truncated = ($notes.Length -gt 4096 -or $location.Length -gt 1024 -or $attendeeTotal -gt 50 -or $attendeeTruncated)
+    }
+    return $row
+}
+# PowerShell 7's ConvertFrom-Json turns ISO strings into DateTime values;
+# Windows PowerShell 5.1 leaves them as strings. Accept both.
+function Calendar-Utc($Value) {
+    if ($Value -is [DateTime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { return [DateTime]::SpecifyKind($Value, [DateTimeKind]::Utc) }
+        return $Value.ToUniversalTime()
+    }
+    if ([string]::IsNullOrEmpty([string]$Value)) { throw 'missing date' }
+    return ([DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime
+}
+function Calendar-Agenda($Params) {
+    try {
+        $startUtc = Calendar-Utc $Params.start_utc
+        $endUtc = Calendar-Utc $Params.end_utc
+    } catch { throw 'INVALID_ARGUMENT: Agenda requires start_utc and end_utc' }
+    if ($endUtc -le $startUtc) { throw 'INVALID_ARGUMENT: Agenda end must follow its start' }
+    $calendars = Calendar-Folders
+    $wanted = @($Params.calendar_ids | Where-Object { $_ })
+    if ($wanted.Count -gt 0) {
+        $byId = @{}
+        foreach ($calendar in $calendars) { $byId[$calendar.id] = $calendar }
+        $selected = [Collections.Generic.List[object]]::new()
+        foreach ($id in $wanted) {
+            if (-not $byId.ContainsKey([string]$id)) { throw 'CALENDAR_NOT_FOUND: One or more calendar IDs do not exist in this Outlook profile' }
+            $selected.Add($byId[[string]$id])
+        }
+        $calendars = $selected
+    }
+    $query = if ($null -eq $Params.query) { '' } else { [string]$Params.query }
+    $includeCanceled = $Params.include_canceled -eq $true
+    $includeDetails = $Params.include_details -eq $true
+    # Jet filters use local time in the Windows locale at minute precision.
+    # Widen by a day, then apply the exact UTC bounds to each occurrence.
+    $culture = [Globalization.CultureInfo]::CurrentCulture
+    $fromLocal = $startUtc.AddDays(-1).ToLocalTime().ToString('g', $culture)
+    $toLocal = $endUtc.AddDays(1).ToLocalTime().ToString('g', $culture)
+    $filter = "[Start] < '$toLocal' AND [End] > '$fromLocal'"
+    $rows = [Collections.Generic.List[object]]::new()
+    $examined = 0
+    foreach ($calendar in $calendars) {
+        $items = Track ($calendar.folder.Items)
+        # Order matters: Sort, then IncludeRecurrences, then Restrict expands
+        # each recurring series into its occurrences within the filter.
+        $items.Sort('[Start]')
+        $items.IncludeRecurrences = $true
+        $occurrences = Track ($items.Restrict($filter))
+        $item = Track ($occurrences.GetFirst())
+        while ($null -ne $item) {
+            $examined++
+            if ($examined -gt 4096) { throw 'CALENDAR_QUERY_TOO_LARGE: Agenda exceeds 4096 Outlook occurrences. Narrow the date range or select calendar IDs' }
+            if ([int]$item.Class -eq 26) {
+                $itemStart = ([DateTime]$item.StartUTC)
+                $itemEnd = ([DateTime]$item.EndUTC)
+                $itemStart = [DateTime]::SpecifyKind($itemStart, [DateTimeKind]::Utc)
+                $itemEnd = [DateTime]::SpecifyKind($itemEnd, [DateTimeKind]::Utc)
+                $inRange = $itemStart -lt $endUtc -and ($itemEnd -gt $startUtc -or $itemStart -ge $startUtc)
+                $status = 0
+                try { $status = [int]$item.MeetingStatus } catch { }
+                $canceled = ($status -eq 5 -or $status -eq 7)
+                $wantedText = [string]::IsNullOrEmpty($query) -or (Contains-Text $item.Subject $query) -or (Contains-Text $item.Location $query)
+                if ($inRange -and ($includeCanceled -or -not $canceled) -and $wantedText) {
+                    $rows.Add((Calendar-Event $item $calendar $itemStart $itemEnd $canceled $includeDetails))
+                }
+            }
+            $item = Track ($occurrences.GetNext())
+        }
+    }
+    return @{ items = @($rows.ToArray()) }
+}
 function Run-Operation($Method, $Params) {
     Connect-Outlook
     $app = $script:application
@@ -970,6 +1153,9 @@ function Run-Operation($Method, $Params) {
         }
         'attachments' { return @{ attachments = @(Attachment-List (Get-Mail $Params.id)) } }
         'read_attachment' { return Read-Attachment $Params }
+        'calendar_status' { return @{ authorization = 'full_access' } }
+        'calendar_list' { return @{ items = @(foreach ($calendar in (Calendar-Folders)) { Calendar-Row $calendar }) } }
+        'calendar_agenda' { return Calendar-Agenda $Params }
         default { throw 'INVALID_ARGUMENT: Unknown operation' }
     }
 }
