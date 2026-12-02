@@ -30,7 +30,7 @@ function failure(error) {
 }
 
 export function toolNamesForPlatform(platform = process.platform, profile = 'full') {
-  if (profile === 'search') return appleMailProfileToolNames();
+  if (profile === 'search') return platform === 'darwin' ? appleMailProfileToolNames() : [];
   return [...definitionsForPlatform(platform), ...workflowToolsForPlatform(platform)].map(([name]) => `outlook_${name}`);
 }
 
@@ -73,6 +73,10 @@ function createAppleMailProfile(server, call, { platform, workflows, appleExtra 
 export function createMcp(call, { platform = process.platform, workflows, profile = 'full', appleExtra = defaultAppleExtra } = {}) {
   const server = new McpServer({ name: 'outlook-local', version });
   if (profile === 'search') {
+    // The Apple Mail compatible names replace the retired Apple Mail server on the Mac only.
+    if (platform !== 'darwin') {
+      throw Object.assign(new Error('The Apple Mail compatible MCP profile (--profile search) is only available on macOS. Use the default profile.'), { code: 'UNSUPPORTED_PLATFORM' });
+    }
     return createAppleMailProfile(server, call, { platform, workflows, appleExtra });
   }
   if (profile !== 'full') throw Object.assign(new Error(`Unknown MCP profile: ${profile}`), { code: 'INVALID_ARGUMENT' });

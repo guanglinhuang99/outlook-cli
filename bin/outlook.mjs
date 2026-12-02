@@ -123,7 +123,7 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local calendar status|calendars|agenda|authorize [--json '<JSON object>' | --json-file <file|->]
                  macOS EventKit; classic Outlook COM on Windows
   outlook-local semantic sync|search|status [--json '<JSON object>' | --json-file <file|->]
-  outlook-local mcp [--profile full|search] [--require-running]   MCP stdio adapter
+  outlook-local mcp [--profile full|search] [--require-running]   MCP stdio adapter (search: macOS only)
   outlook-local mcp-config       Print MCP stdio configuration (no secrets)
   outlook-local rpc <operation> --json '<JSON object>'
   outlook-local serve            Run service in foreground

@@ -92,7 +92,7 @@ Apple Mail CLI 中标记已读、旗标、移动、草稿和发送这类写操�
 
 ## 在 Tailscale 内复用 Apple Mail 的 agent 配置
 
-在 Outlook 所在 Mac 上运行 `node bin/outlook.mjs mcp --profile search` 可启动兼容的 stdio 服务。它公开原名 `applemail_context_bundle`、`applemail_tool_search`、`applemail_tool_call`。保留 agent 原来的 MCP server 名称即可保留带命名空间的工具名。两套服务同时注册时，各用一个 server 名称。普通 `mcp` 命令继续提供原生 Outlook 工具。
+在 Outlook 所在 Mac 上运行 `node bin/outlook.mjs mcp --profile search` 可启动兼容的 stdio 服务。它公开原名 `applemail_context_bundle`、`applemail_tool_search`、`applemail_tool_call`。保留 agent 原来的 MCP server 名称即可保留带命名空间的工具名。两套服务同时注册时，各用一个 server 名称。普通 `mcp` 命令继续提供原生 Outlook 工具。Windows 上不提供这套兼容工具，使用普通 `mcp` 命令。
 
 部署在 Mac mini 上时，Outlook MCP 随 macOS 用户登录自动启动。用户 LaunchAgent `com.outlook-cli.reader` 负责启动和恢复读信进程，`com.outlook-cli.remote-mcp` 负责监听私有 Unix socket，并为每个连接启动独立的 MCP 会话。两者均通过 `~/Applications/Outlook MCP Host.app` 运行。可用 `node bin/outlook.mjs status` 查看共享读信进程。
 

@@ -8,7 +8,7 @@ import {
   searchAppleMailToolCatalog
 } from '../src/mcp-applemail-profile.mjs';
 import { McpServer } from '@modelcontextprotocol/server';
-import { createMcp } from '../src/mcp.mjs';
+import { createMcp, toolNamesForPlatform } from '../src/mcp.mjs';
 import { runtimeDir } from '../src/runtime.mjs';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -112,4 +112,13 @@ test('Apple index adapters receive the service root instead of read-parity state
   assert.equal(result.isError, undefined, JSON.stringify(result.content));
   assert.equal(indexStateDir, runtimeDir);
   assert.doesNotMatch(indexStateDir, /read-parity/);
+});
+
+test('the Apple Mail compatible profile is refused outside macOS', () => {
+  const call = async () => ({});
+  for (const platform of ['win32', 'linux']) {
+    assert.throws(() => createMcp(call, { platform, profile: 'search', workflows: { call } }), { code: 'UNSUPPORTED_PLATFORM' });
+    assert.deepEqual(toolNamesForPlatform(platform, 'search'), []);
+  }
+  assert.deepEqual(toolNamesForPlatform('darwin', 'search'), ['applemail_context_bundle', 'applemail_tool_search', 'applemail_tool_call']);
 });
