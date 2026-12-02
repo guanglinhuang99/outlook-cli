@@ -9,6 +9,7 @@ import {
 } from '../src/mcp-applemail-profile.mjs';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcp } from '../src/mcp.mjs';
+import { runtimeDir } from '../src/runtime.mjs';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const contextSchema = z.strictObject({ query: z.string().optional() });
@@ -109,6 +110,6 @@ test('Apple index adapters receive the service root instead of read-parity state
     tool: 'applemail_knowledge_status', arguments: {}
   } });
   assert.equal(result.isError, undefined, JSON.stringify(result.content));
-  assert.match(indexStateDir, /outlook-cli[\\/]service$/);
+  assert.equal(indexStateDir, runtimeDir);
   assert.doesNotMatch(indexStateDir, /read-parity/);
 });

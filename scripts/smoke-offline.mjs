@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { readVerifiedAttachment } from './smoke-attachment.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { call, readState } from '../src/runtime.mjs';
+import { call as serviceCall, readState } from '../src/runtime.mjs';
+import { withFullDetail } from '../src/tools.mjs';
+
+// Smoke checks assert diagnostic fields (scanned, body.available), which compact output omits.
+const call = (method, params, options) => serviceCall(method, withFullDetail(method, params), options);
 import { BackendRouter } from '../src/backend.mjs';
 import { LocalFileBridge, localError } from '../src/offline.mjs';
 

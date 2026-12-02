@@ -15,6 +15,7 @@ test('Apple Mail context arguments map to the Outlook bundle without losing filt
     limit: 3,
     cursor: 'opaque-cursor'
   }, {
+    platform: 'darwin',
     call: async (method, params) => {
       request = { method, params };
       return {
@@ -163,7 +164,7 @@ test('subject and query filters combine by scanning one stable metadata cursor',
   ];
   const output = await appleContext({
     query: '预算', subject: '确认', searchField: 'summary', mode: 'metadata', limit: 2
-  }, { call: async (method, params) => {
+  }, { platform: 'darwin', call: async (method, params) => {
     seen.push({ method, params });
     if (method !== 'context_bundle') throw new Error('unexpected method');
     const offset = params.cursor ? Number(Buffer.from(params.cursor, 'base64url').toString('utf8')) : 0;
@@ -179,6 +180,7 @@ test('subject and query filters combine by scanning one stable metadata cursor',
 test('combined context returns the first page with matches instead of consuming later pages to fill limit', async () => {
   const calls = [];
   const result = await appleContext({ query: '预算', subject: '确认', searchField: 'summary', mode: 'metadata', limit: 3 }, {
+    platform: 'darwin',
     call: async (method, params) => {
       calls.push(params);
       return {

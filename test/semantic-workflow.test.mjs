@@ -228,7 +228,11 @@ test('semantic state refuses symlinked indexes without modifying their target', 
   await writeFile(target, 'untouched', { mode: 0o600 });
   const index = path.join(f.stateDir, 'index.json');
   await rm(index);
-  await symlink(target, index);
+  try { await symlink(target, index); } catch (error) {
+    // Windows allows symlinks only with Developer Mode or admin rights.
+    if (error.code === 'EPERM' && process.platform === 'win32') return t.skip('symlinks need Developer Mode or admin rights on Windows');
+    throw error;
+  }
   await assert.rejects(runSemanticWorkflow('status', {}, f.options));
   assert.equal(await readFile(target, 'utf8'), 'untouched');
 });
