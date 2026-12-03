@@ -302,7 +302,7 @@ codex mcp list
 - Mac 会在独立私有目录写入索引、正文快照及附件导出，原始 Outlook 缓存只读。默认位于 `~/Library/Caches/outlook-cli/`；不要上传这些数据或服务令牌。
 - Mac 列表先按接收时间和文件夹筛选，不按发送时间提前裁剪，因此早先发送、后来投递的邮件仍能进入对应接收日期。列表中的正文待读取状态不代表正文缺失；首次读取才确认可用性。首次读取前源正文变化时会要求刷新，避免将变化后的内容错误关联到旧快照。
 - Mac 缓存格式并非微软公开稳定 API，其他 Outlook 版本可能不兼容。服务保留一份当前压缩邮箱容器，刷新构建期间还需一份新容器的可用空间（容器部分通常为一份、峰值两份），另需索引、按需正文和附件空间。当前没有正文缓存总字节配额。源容器更新后旧快照 ID / 游标失效，应重新检索。
-- 服务默认仅监听 `127.0.0.1` 并使用令牌认证，适用于本机 Agent。Windows 安装时可用 `-RemotePort` 打开 Tailscale 内网接入：只在本机 Tailscale 地址上提供 MCP，需单独的访问口令，局域网和公网连不上，见 [详细参考](docs/usage-reference.md#tailscale-内网接入windows)。
+- 服务默认仅监听 `127.0.0.1` 并使用令牌认证，适用于本机 Agent。Windows 安装时可用 `-RemotePort` 打开 Tailscale 内网接入：只在本机 Tailscale 地址上提供 MCP，需单独的访问口令，局域网和公网连不上，安装和接入步骤见 [Tailscale 内网接入说明](docs/windows-remote-mcp.md)。
 - Windows、macOS、Linux 自动化检查覆盖协议和合成测试。项目文档还记录了 Windows COM 真实邮箱测试和 Mac 真实缓存测试。
 
 升级到接收时间筛选版本后，请运行 `node bin/outlook.mjs restart` 重新加载读取器并刷新索引。原生 Python MCP 用户需更新源码并重启对应客户端。
