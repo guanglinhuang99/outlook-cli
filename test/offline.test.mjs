@@ -251,3 +251,23 @@ test('local-file read returns recipient addresses and sent time only when header
   assert.deepEqual(full.recipients, [{ role: 'to', name: '张三', address: 'zhang@example.invalid', smtp_address: 'zhang@example.invalid' }]);
   assert.match(full.sent_at, /^2026-10-22T00:59:00/);
 });
+
+test('a local message ID that is no longer in the file reports INVALID_ID, not a file read failure', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'outlook-offline-missing-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'fixture.ost');
+  await writeFile(filename, 'fixture');
+  let present = false;
+  const bridge = new LocalFileBridge({ files: [filename], fulltextIndex: new WindowsFulltextIndex({ directory: path.join(dir, 'index') }), run: async args => {
+    if (args.includes('--message') || args.includes('--attachments')) throw Object.assign(new Error('reader failed'), { stderr: 'node not found' });
+    if (args[2].includes('FROM messages WHERE nid')) return JSON.stringify(present ? [{ nid: 7 }] : []);
+    if (args[2].includes('FROM folders')) return JSON.stringify([{ nid: 1, parent_nid: null, name: 'Root', path: '' }, { nid: 2, parent_nid: 1, name: 'Inbox', path: '/IPM_SUBTREE/Inbox', is_search_folder: false }]);
+    return JSON.stringify([{ nid: 7, subject: 's', sender_name: 'A', sender_email: 'a@example.com', has_attachments: false, total: 1, delivered: '2026-10-20 01:00:00' }]);
+  } });
+  t.after(() => bridge.close());
+  const { messages: [{ id }] } = await bridge.call('messages', validateCall('messages', { limit: 1 }));
+  await assert.rejects(bridge.call('read', { id, max_chars: 100, body_offset: 0, format: 'text' }), { code: 'INVALID_ID' });
+  await assert.rejects(bridge.call('attachments', { id }), { code: 'INVALID_ID' });
+  present = true;
+  await assert.rejects(bridge.call('read', { id, max_chars: 100, body_offset: 0, format: 'text' }), { code: 'OFFLINE_READ_FAILED' });
+});

@@ -196,7 +196,16 @@ export class LocalFileBridge {
     return { id: encodeLocalId('message', store.key, row.nid), subject: row.subject ?? null, sender: sender(row.sender_name, row.sender_email), received_at: utc(row.delivered), unread: row.unread, size_bytes: row.size, attachment_count: attachmentCount ?? (row.has_attachments === false ? 0 : null), has_attachments: row.has_attachments ?? null, download_state: null };
   }
   async message(store, nid, maxChars = 1) {
-    return this.invoke([store.path, '--message', String(nid), '--max-body-chars', String(maxChars)]);
+    return this.existing(store, nid, () => this.invoke([store.path, '--message', String(nid), '--max-body-chars', String(maxChars)]));
+  }
+  // The reader fails the same way for a missing message and an unreadable file; tell them apart.
+  async existing(store, nid, read) {
+    try { return await read(); } catch (error) {
+      if (error.code === 'OFFLINE_READ_FAILED' && !(await this.query(store, `SELECT nid FROM messages WHERE nid = ${nid}`, 1)).length) {
+        throw localError('INVALID_ID', 'This message is no longer in the local file. List or search again with backend=local.');
+      }
+      throw error;
+    }
   }
   async fulltextFolder(store, nid, rows) {
     rows ??= await this.folderRows(store);
@@ -387,7 +396,7 @@ export class LocalFileBridge {
         result = attachmentChunk(this.attachmentCache, params);
         if (result.next_offset === null) this.attachmentCache = null;
       } else {
-        const attachments = await this.invoke([store.path, '--attachments', String(nid)]);
+        const attachments = await this.existing(store, nid, () => this.invoke([store.path, '--attachments', String(nid)]));
         if (method === 'attachments') result = { attachments: this.attachmentMetadata(attachments) };
         else if (method === 'read_attachment') {
           const a = attachments[params.index - 1];
