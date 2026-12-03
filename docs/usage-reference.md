@@ -106,6 +106,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -NoStart
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -NodeArchive 'D:\Downloads\node-v24.22.0-win-x64.zip'
 ```
 
+`-RemotePort <端口>` 打开 Tailscale 内网接入，见 [Tailscale 内网接入](#tailscale-内网接入windows)；`-RemotePort 0` 关闭。重装时不写该参数则沿用上次的设置。
+
 重复安装同一目录会先停止该安装的服务，再更新程序和依赖，重新生成 MCP 配置。安装失败可修复问题后重试。安装器拒绝覆盖未标记的非空目录；端口被其他实例占用时会提示换端口。`-AutoStart` 在当前用户的启动文件夹生成 `Outlook Local Service.lnk`，删除该快捷方式即可取消自启。
 
 安装时终端提示使用英文，以兼容 Windows PowerShell 5.1 的脚本编码。企业电脑若限制脚本执行、下载或应用运行，需要遵循其现有管理策略。
@@ -186,7 +188,16 @@ COM 模式下，服务应在与 Outlook **相同的 Windows 用户、交互式�
 - 使用无会话状态的 Streamable HTTP，POST 请求；不提供旧版独立 SSE 端点。
 - 令牌在服务重启时更换。stdio 适配器会自动读取新令牌，使用固定 HTTP 配置的客户端需更新请求头。
 
-只监听 IPv4 回环地址，不接受局域网连接。HTTP 检查 Host、拒绝带 Origin 的浏览器请求，并要求令牌。本机令牌目录在 Windows 使用 ACL 仅授予当前用户和 SYSTEM 访问权；Mac 创建目录使用 0700、令牌文件使用 0600。此鉴权不隔离同一用户下已能读取配置的进程。
+默认只监听 IPv4 回环地址，不接受局域网连接。HTTP 检查 Host、拒绝带 Origin 的浏览器请求，并要求令牌。本机令牌目录在 Windows 使用 ACL 仅授予当前用户和 SYSTEM 访问权；Mac 创建目录使用 0700、令牌文件使用 0600。此鉴权不隔离同一用户下已能读取配置的进程。
+
+### Tailscale 内网接入（Windows）
+
+安装时加 `-RemotePort <端口>` 后，服务另在本机的 Tailscale IPv4 地址（100.64.0.0/10 段）上监听该端口，只提供 `/mcp`，与本机 MCP 的工具相同。
+
+- 只绑定 Tailscale 地址，局域网和公网连不上；来源地址不在 Tailscale 段、带 Origin 请求头或口令不对的请求一律返回 403 `REMOTE_FORBIDDEN`。
+- 访问口令与本机令牌分开，存于状态目录的 `remote-token.json`，重启和重装后不变。删除该文件并重启服务即作废旧口令。
+- 在这台电脑运行 `outlook.cmd remote-config`，输出另一台机器要用的 `mcpServers` 配置（`type: http`、地址和 `Authorization` 请求头）。输出含口令，只交给信任的机器。
+- 服务启动时 Tailscale 未连接（例如登录自启早于 Tailscale），服务每 30 秒重试一次；`outlook.cmd status` 的 `remote` 字段显示是否已在监听及原因。
 
 ## 工具和参数
 
