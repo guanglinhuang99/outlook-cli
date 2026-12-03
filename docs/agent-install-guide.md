@@ -16,7 +16,7 @@ node bin/outlook.mjs mcp-config
 
 `status` 仅检查服务在线状态；`health` 才确认邮箱后端。服务未启动时执行 `node bin/outlook.mjs start`。使用已有的 Node 可执行文件；不在 PATH 时用其绝对路径。
 
-在另一台电脑安装，需要那台电脑自己的 Outlook 邮箱和同步数据。不要复制原电脑的服务令牌、数据库或 MCP 绝对路径。该服务只监听本机 `127.0.0.1`，云端 Agent 不能直接使用另一台电脑的本地服务。
+在另一台电脑安装，需要那台电脑自己的 Outlook 邮箱和同步数据。不要复制原电脑的服务令牌、数据库或 MCP 绝对路径。该服务默认只监听本机 `127.0.0.1`。其他机器的 Agent 要使用这台 Windows 电脑的邮件，需要两台机器在同一 Tailscale 网络，并在安装时加 `-RemotePort`，见 [Tailscale 内网接入](usage-reference.md#tailscale-内网接入windows)。
 
 ## 2. Windows 新安装
 

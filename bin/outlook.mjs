@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openRuntimeLog, prepareRuntime, runtimeDir, root, statePath, readState, request, call, port } from '../src/runtime.mjs';
+import { openRuntimeLog, prepareRuntime, runtimeDir, root, statePath, readState, request, call, port, remoteTokenPath } from '../src/runtime.mjs';
 import { assertSafeMacPath } from '../src/mac-paths.mjs';
 import { validateCall, definitions, isBundleWorkflow, withFullDetail } from '../src/tools.mjs';
 import { nodeVersionError } from '../src/node-version.mjs';
@@ -125,6 +125,7 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local semantic sync|search|status [--json '<JSON object>' | --json-file <file|->]   macOS only
   outlook-local mcp [--profile full|search] [--require-running]   MCP stdio adapter (search: macOS only)
   outlook-local mcp-config       Print MCP stdio configuration (no secrets)
+  outlook-local remote-config    Print the MCP settings another Tailscale machine uses (contains the access token)
   outlook-local rpc <operation> --json '<JSON object>'
   outlook-local serve            Run service in foreground
 
@@ -290,6 +291,14 @@ async function main() {
     return print(await runSemanticWorkflow(action, await workflowArguments(options), {
       call: callFull, stateDir: path.join(runtimeDir, 'semantic')
     }));
+  }
+  if (command === 'remote-config') {
+    const { remote } = await request('/status');
+    if (!remote?.enabled) throw Object.assign(new Error('Remote access is off. Re-run the installer with -RemotePort <port> to turn it on.'), { code: 'REMOTE_DISABLED' });
+    if (!remote.listening) throw Object.assign(new Error(`Remote access is not listening yet (${remote.error}). Connect this computer to Tailscale; the service retries every 30 seconds.`), { code: 'REMOTE_UNAVAILABLE' });
+    const { loadRemoteToken } = await import('../src/remote.mjs');
+    return print({ mcpServers: { 'outlook-remote': { type: 'http', url: `http://${remote.address}:${remote.port}/mcp`,
+      headers: { Authorization: `Bearer ${await loadRemoteToken(remoteTokenPath)}` } } } });
   }
   if (command === 'mcp-config') {
     // The MCP client may start the service itself, so carry the settings it was started with.

@@ -9,7 +9,8 @@ import { errorBody } from './error-hints.mjs';
 import { version } from './version.mjs';
 import { createMcp } from './mcp.mjs';
 import path from 'node:path';
-import { prepareRuntime, publishState, runtimeDir, statePath, port } from './runtime.mjs';
+import { prepareRuntime, publishState, runtimeDir, statePath, port, remotePort as configuredRemotePort, remoteTokenPath } from './runtime.mjs';
+import { loadRemoteToken, startRemote } from './remote.mjs';
 import { MacCacheBridge } from './mac.mjs';
 import { canonicalMacProtectedRoots, resolveMacProfile } from './mac-paths.mjs';
 
@@ -40,7 +41,8 @@ function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(JSON.stringify(data));
 }
-export async function startService({ bridge, listenPort = port, token = randomBytes(32).toString('hex'), persist = true } = {}) {
+export async function startService({ bridge, listenPort = port, token = randomBytes(32).toString('hex'), persist = true,
+  remotePort = persist ? configuredRemotePort : null, remoteToken, remoteOptions = {} } = {}) {
   const startedAt = new Date().toISOString();
   const resolvedMacProfile = process.platform === 'darwin'
     ? await resolveMacProfile({ strict: bridge == null })
@@ -63,11 +65,30 @@ export async function startService({ bridge, listenPort = port, token = randomBy
     ...(protectedMailRoots ? { protected_mail_roots: protectedMailRoots } : {}) };
   const workflows = { call: (method, params) => invoke(method, withFullDetail(method, params)), readState: async () => serviceState,
     stateDir: path.join(runtimeDir, 'read-parity') };
+  let remote = null;
+  // Each MCP POST is a stateless session; local and remote listeners share it.
+  const handleMcp = async (req, res) => {
+    try {
+      if (closing) return json(res, 503, { error: errorBody({ code: 'STOPPING', message: 'Service is stopping' }) });
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        return json(res, 405, { error: errorBody({ code: 'METHOD_NOT_ALLOWED', message: 'Stateless MCP endpoint accepts POST' }) });
+      }
+      const body = await parseBody(req);
+      const mcp = createMcp(invoke, { workflows });
+      const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.once('close', () => { void mcp.close(); });
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch (error) {
+      json(res, error.status ?? (error.code === 'INVALID_ARGUMENT' ? 400 : error.code === 'BUSY' ? 429 : 503), { error: errorBody(error, 'SERVICE_ERROR') });
+    }
+  };
   const server = http.createServer(async (req, res) => {
     try {
       if (!authenticate(req, token, listenPort)) return json(res, 403, { error: errorBody({ code: 'FORBIDDEN', message: 'Local bearer authentication required' }) });
       const url = req.url;
-      if (url === '/status' && req.method === 'GET') return json(res, 200, { service: 'outlook-local', version, pid: process.pid, port: listenPort, started_at: startedAt, queue_length: serviceBridge.queue.length, busy: Boolean(serviceBridge.active), read_only: true });
+      if (url === '/status' && req.method === 'GET') return json(res, 200, { service: 'outlook-local', version, pid: process.pid, port: listenPort, started_at: startedAt, queue_length: serviceBridge.queue.length, busy: Boolean(serviceBridge.active), read_only: true, remote: remote?.status() ?? { enabled: false } });
       if (closing) return json(res, 503, { error: errorBody({ code: 'STOPPING', message: 'Service is stopping' }) });
       if (url === '/shutdown' && req.method === 'POST') {
         await parseBody(req);
@@ -83,19 +104,7 @@ export async function startService({ bridge, listenPort = port, token = randomBy
         const result = await invoke(body.method, body.params);
         return json(res, 200, { result });
       }
-      if (url === '/mcp' && req.method === 'POST') {
-        const body = await parseBody(req);
-        const mcp = createMcp(invoke, { workflows });
-        const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-        res.once('close', () => { void mcp.close(); });
-        await mcp.connect(transport);
-        await transport.handleRequest(req, res, body);
-        return;
-      }
-      if (url === '/mcp') {
-        res.setHeader('Allow', 'POST');
-        return json(res, 405, { error: errorBody({ code: 'METHOD_NOT_ALLOWED', message: 'Stateless MCP endpoint accepts POST' }) });
-      }
+      if (url === '/mcp') return handleMcp(req, res);
       json(res, 404, { error: errorBody({ code: 'NOT_FOUND', message: 'Unknown route or unsupported HTTP method' }) });
     } catch (error) {
       json(res, error.status ?? (error.code === 'INVALID_ARGUMENT' ? 400 : error.code === 'BUSY' ? 429 : 503), { error: errorBody(error, 'SERVICE_ERROR') });
@@ -108,6 +117,7 @@ export async function startService({ bridge, listenPort = port, token = randomBy
     if (closing) return;
     closing = true;
     serviceBridge.close();
+    remote?.close();
     server.close();
     for (const socket of sockets) socket.destroy();
     if (persist) {
@@ -125,5 +135,11 @@ export async function startService({ bridge, listenPort = port, token = randomBy
     }
     catch (error) { await close(); throw error; }
   }
-  return { server, token, close };
+  if (remotePort !== null) {
+    try {
+      remote = startRemote({ port: remotePort, token: remoteToken ?? await loadRemoteToken(remoteTokenPath), handle: handleMcp,
+        onReject: (res, status, code, message) => json(res, status, { error: errorBody({ code, message }) }), ...remoteOptions });
+    } catch (error) { await close(); throw error; }
+  }
+  return { server, token, close, remote };
 }

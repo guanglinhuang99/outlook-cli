@@ -26,6 +26,7 @@ install.cmd 已安装专用 Node.js、MCP 服务端依赖和 Outlook 读取程�
    Environment / 环境变量：
      OUTLOOK_LOCAL_STATE_DIR=__INSTALL_DIR__\.runtime\service
      OUTLOOK_LOCAL_PORT=__PORT__
+     OUTLOOK_REMOTE_PORT=__REMOTE_PORT__
 5. 保存后重新连接 MCP；客户端如有要求，重启客户端。
    TOML、YAML 或其他配置格式的客户端，请使用其 MCP 设置界面，
    将上述 command、args、env 填入对应字段，不能直接粘贴 JSON。
@@ -47,5 +48,18 @@ outlook_messages_bundle、outlook_attachment_text。可让 Agent 调用 outlook_
 - 已关闭 Outlook：服务自动读取支持的本地 OST/PST，只包含已缓存的数据。
 - 不要在客户端中把 Start-Outlook.cmd 当作 stdio command；应使用上面的 Node 命令。
 - stdio 不需要复制令牌。HTTP 接入方式见 README.md；令牌会随服务重启更换。
+
+五、让其他机器的 Agent 接入（仅限 Tailscale 内网）
+默认关闭。安装时加上 -RemotePort <端口> 打开，例如 install.cmd -RemotePort 17380。
+打开后，服务只在这台电脑的 Tailscale 地址上提供 MCP，同一 Tailscale 网络里的
+其他机器才能连接；局域网和公网都连不上。这台电脑需要先登录 Tailscale。
+1. 在这台电脑上运行：outlook.cmd remote-config
+2. 它输出另一台机器要用的 mcpServers 配置（地址加 Authorization 请求头）。
+   把它交给另一台机器的 Agent 客户端，按 HTTP / Streamable HTTP 方式添加。
+3. 配置里含访问口令，拿到它的机器就能读这台电脑的邮件，只交给信任的机器。
+   口令在重启和重装后保持不变。要作废它，删除
+   __INSTALL_DIR__\.runtime\service\remote-token.json 后重启服务，
+   再把新的 remote-config 发给仍需接入的机器。
+4. 要关闭远程接入，用 -RemotePort 0 重新运行安装器。
 
 本安装器生成配置和指引，不自动修改未指定的 Agent 客户端配置。

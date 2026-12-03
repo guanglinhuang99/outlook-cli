@@ -7,6 +7,8 @@ No admin rights, global Node installation or machine policy changes required.
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'OutlookLocal'),
     [ValidateRange(1024,65535)][int]$Port = 17379,
+    # Lets other machines on this Tailscale network use MCP. 0 turns it off.
+    [ValidateScript({ $_ -eq 0 -or ($_ -ge 1024 -and $_ -le 65535) })][int]$RemotePort = 0,
     [switch]$NoStart,
     [switch]$AutoStart,
     [switch]$SkipLocalReader,
@@ -25,6 +27,7 @@ $nodeHashes = @{
 }
 $previousState = $env:OUTLOOK_LOCAL_STATE_DIR
 $previousPort = $env:OUTLOOK_LOCAL_PORT
+$previousRemotePort = $env:OUTLOOK_REMOTE_PORT
 $previousPath = $env:PATH
 $locationPushed = $false
 $mutex = $null
@@ -71,6 +74,7 @@ try {
                 $Port = [int]$existing.port
                 if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Stored port is invalid.' }
             }
+            if (-not $PSBoundParameters.ContainsKey('RemotePort') -and $existing.remote_port) { $RemotePort = [int]$existing.remote_port }
         } elseif (@(Get-ChildItem -LiteralPath $target -Force).Count) {
             throw 'Destination is not empty and is not a managed Outlook Local installation. Choose a new folder.'
         }
@@ -81,11 +85,13 @@ try {
     $mutex = [Threading.Mutex]::new($false, $mutexName)
     try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { throw 'Another installer is already working on this directory.' }
+    if ($RemotePort -eq $Port) { throw 'RemotePort must differ from Port.' }
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     $env:OUTLOOK_LOCAL_STATE_DIR = Join-Path $target '.runtime\service'
     $env:OUTLOOK_LOCAL_PORT = [string]$Port
+    $env:OUTLOOK_REMOTE_PORT = [string]$RemotePort
     # Mark partial installs, so a failed download/npm step can be retried safely.
-    $marker = [ordered]@{ product = 'outlook-local-service'; install_dir = $target; version = $manifest.version; status = 'installing'; port = $Port; installed_at = [DateTimeOffset]::Now.ToString('o') }
+    $marker = [ordered]@{ product = 'outlook-local-service'; install_dir = $target; version = $manifest.version; status = 'installing'; port = $Port; remote_port = $RemotePort; installed_at = [DateTimeOffset]::Now.ToString('o') }
     if ($existing -and $existing.node_path -and (Test-Path -LiteralPath $existing.node_path) -and (Test-Path -LiteralPath (Join-Path $target 'bin\outlook.mjs'))) {
         if (-not (Is-Within $target ([IO.Path]::GetFullPath($existing.node_path)))) { throw 'Stored Node path is outside this installation.' }
         $script:node = $existing.node_path
@@ -108,6 +114,11 @@ try {
         $suggestion = if ($free) { "install.cmd -Port $free" } else { 'install.cmd -Port <a free port>' }
         throw "Port $Port is already used by another program. Leave it running and run the installer again on a free port: $suggestion"
     } finally { $probe.Stop() }
+    if ($RemotePort -gt 0) {
+        # The service binds the remote port on the Tailscale address only; check it is free on every address.
+        $remoteProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, $RemotePort)
+        try { $remoteProbe.Start() } catch { throw "Remote port $RemotePort is already used by another program. Re-run the installer with another -RemotePort." } finally { $remoteProbe.Stop() }
+    }
     Write-Utf8 $markerPath ($marker | ConvertTo-Json)
     Write-Host '[1/5] Installing application files...'
     # macos\attachment_text.py also extracts Word and Excel text on Windows.
@@ -176,6 +187,7 @@ try {
 setlocal DisableDelayedExpansion
 set "OUTLOOK_LOCAL_STATE_DIR=%~dp0.runtime\service"
 set "OUTLOOK_LOCAL_PORT=$Port"
+set "OUTLOOK_REMOTE_PORT=$RemotePort"
 "%~dp0runtime\$nodeFolder\node.exe" "%~dp0bin\outlook.mjs" %*
 "@
     Write-Utf8 (Join-Path $target 'outlook.cmd') $launcher
@@ -187,7 +199,7 @@ set "OUTLOOK_LOCAL_PORT=$Port"
     if ($LASTEXITCODE -ne 0) { throw 'MCP configuration generation failed.' }
     Write-Utf8 (Join-Path $target 'mcp-config.json') ($mcp -join "`n")
     $mcpGuide = Get-Content -LiteralPath (Join-Path $target 'scripts\mcp-setup.txt') -Raw -Encoding UTF8
-    Write-Utf8 (Join-Path $target 'MCP-SETUP.txt') ($mcpGuide.Replace('__INSTALL_DIR__', $target).Replace('__NODE_PATH__', $script:node).Replace('__PORT__', [string]$Port))
+    Write-Utf8 (Join-Path $target 'MCP-SETUP.txt') ($mcpGuide.Replace('__INSTALL_DIR__', $target).Replace('__NODE_PATH__', $script:node).Replace('__PORT__', [string]$Port).Replace('__REMOTE_PORT__', [string]$RemotePort))
     $showMcp = @'
 @echo off
 setlocal DisableDelayedExpansion
@@ -211,9 +223,10 @@ exit /b %MCP_CHECK_EXIT%
     $background = @'
 $env:OUTLOOK_LOCAL_STATE_DIR = Join-Path $PSScriptRoot '.runtime\service'
 $env:OUTLOOK_LOCAL_PORT = '__PORT__'
+$env:OUTLOOK_REMOTE_PORT = '__REMOTE_PORT__'
 & (Join-Path $PSScriptRoot 'runtime\__NODE_FOLDER__\node.exe') (Join-Path $PSScriptRoot 'bin\outlook.mjs') start | Out-Null
 '@
-    Write-Utf8 (Join-Path $target 'Start-Background.ps1') ($background.Replace('__PORT__', [string]$Port).Replace('__NODE_FOLDER__', $nodeFolder))
+    Write-Utf8 (Join-Path $target 'Start-Background.ps1') ($background.Replace('__PORT__', [string]$Port).Replace('__REMOTE_PORT__', [string]$RemotePort).Replace('__NODE_FOLDER__', $nodeFolder))
     if ($AutoStart) {
         # A hidden shortcut in the current user's Startup folder, no elevation.
         $startup = [Environment]::GetFolderPath('Startup')
@@ -258,6 +271,10 @@ $env:OUTLOOK_LOCAL_PORT = '__PORT__'
     Write-Host "MCP setup helper:  $(Join-Path $target 'Setup-MCP.cmd')"
     Write-Host "MCP connection test: $(Join-Path $target 'Test-MCP.cmd')"
     Write-Host "MCP HTTP:          http://127.0.0.1:$Port/mcp"
+    if ($RemotePort -gt 0) {
+        Write-Host "Remote MCP:        port $RemotePort, Tailscale network only"
+        Write-Host '  On this computer, run outlook.cmd remote-config for the settings another machine needs. They contain the access token; send them only to machines you trust.'
+    }
     Write-Host 'MCP server installed and protocol check passed. No separate MCP package installation is needed.'
     Write-Host 'Next: double-click Setup-MCP.cmd for the Chinese guide and local configuration.'
     Write-Host 'Import mcp-config.json or merge its outlook-local entry into your agent settings; preserve other servers.'
@@ -271,6 +288,7 @@ $env:OUTLOOK_LOCAL_PORT = '__PORT__'
     if ($locationPushed) { Pop-Location }
     $env:OUTLOOK_LOCAL_STATE_DIR = $previousState
     $env:OUTLOOK_LOCAL_PORT = $previousPort
+    $env:OUTLOOK_REMOTE_PORT = $previousRemotePort
     $env:PATH = $previousPath
     if ($ownsMutex) { $mutex.ReleaseMutex() }
     if ($mutex) { $mutex.Dispose() }

@@ -98,9 +98,15 @@ const defaultRuntimeDir = process.platform === 'darwin'
   ? path.join(os.homedir(), 'Library/Caches/outlook-cli/service') : path.join(root, '.runtime/service');
 export const runtimeDir = resolveRuntimeDirectory(process.env.OUTLOOK_LOCAL_STATE_DIR ?? defaultRuntimeDir);
 export const statePath = path.join(runtimeDir, 'service.json');
+export const remoteTokenPath = path.join(runtimeDir, 'remote-token.json');
 export const runtimeMarkerPath = path.join(runtimeDir, runtimeMarkerName);
 export const port = Number(process.env.OUTLOOK_LOCAL_PORT ?? 17379);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('OUTLOOK_LOCAL_PORT must be 1024..65535');
+// Remote MCP over Tailscale is off unless OUTLOOK_REMOTE_PORT names a port (0 or empty keeps it off).
+export const remotePort = ['', '0', undefined].includes(process.env.OUTLOOK_REMOTE_PORT) ? null : Number(process.env.OUTLOOK_REMOTE_PORT);
+if (remotePort !== null && (!Number.isInteger(remotePort) || remotePort < 1024 || remotePort > 65535 || remotePort === port)) {
+  throw new Error('OUTLOOK_REMOTE_PORT must be 1024..65535 and differ from OUTLOOK_LOCAL_PORT, or 0 to turn remote access off');
+}
 
 const noFollow = process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW ?? 0);
 const guardedReadFlags = constants.O_RDONLY
