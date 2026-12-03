@@ -26,7 +26,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "$env:LOCALAPPDATA\OutlookLocal-Test" -Port 17389
 ```
 
-要让同一 Tailscale 网络里其他机器的 Agent 使用这台电脑的邮件，追加 `-RemotePort 17380`（端口可自选，不能与 `-Port` 相同）。服务只在本机的 Tailscale 地址上开放 MCP，局域网和公网连不上。安装后在这台电脑运行 `outlook.cmd remote-config`，把输出的配置交给另一台机器；其中含访问口令，只交给信任的机器。用 `-RemotePort 0` 重新安装即可关闭。
+要让同一 Tailscale 网络里其他机器的 Agent 使用这台电脑的邮件，追加 `-RemotePort 17380`（端口可自选，不能与 `-Port` 相同）。服务只在本机的 Tailscale 地址上开放 MCP，局域网和公网连不上。安装后在这台电脑运行 `outlook.cmd remote-config`，把输出的配置交给另一台机器；其中含访问口令，只交给信任的机器。用 `-RemotePort 0` 重新安装即可关闭。完整步骤、排查和作废口令见 [Tailscale 内网接入说明](docs/windows-remote-mcp.md)。
 
 只需经典 Outlook COM 时，可追加 `-SkipLocalReader`。安装结束的邮箱检查默认可以启动经典 Outlook。首次启动若出现登录或配置提示，完成配置和同步后重新运行 `outlook.cmd health`。
 

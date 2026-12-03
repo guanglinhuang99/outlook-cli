@@ -61,5 +61,6 @@ outlook_messages_bundle、outlook_attachment_text。可让 Agent 调用 outlook_
    __INSTALL_DIR__\.runtime\service\remote-token.json 后重启服务，
    再把新的 remote-config 发给仍需接入的机器。
 4. 要关闭远程接入，用 -RemotePort 0 重新运行安装器。
+完整步骤和排查见 __INSTALL_DIR__\docs\windows-remote-mcp.md。
 
 本安装器生成配置和指引，不自动修改未指定的 Agent 客户端配置。

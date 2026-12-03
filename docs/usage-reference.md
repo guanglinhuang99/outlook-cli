@@ -199,6 +199,8 @@ COM 模式下，服务应在与 Outlook **相同的 Windows 用户、交互式�
 - 在这台电脑运行 `outlook.cmd remote-config`，输出另一台机器要用的 `mcpServers` 配置（`type: http`、地址和 `Authorization` 请求头）。输出含口令，只交给信任的机器。
 - 服务启动时 Tailscale 未连接（例如登录自启早于 Tailscale），服务每 30 秒重试一次；`outlook.cmd status` 的 `remote` 字段显示是否已在监听及原因。
 
+安装、接入、排查和作废口令的完整步骤见 [Tailscale 内网接入说明](windows-remote-mcp.md)。
+
 ## 工具和参数
 
 下表列出通用的本地查询命令及其 MCP 工具。macOS 另提供邮件往来 `outlook_conversation` 和增量 `outlook_delta_bundle` 工具。命令行的 `conversation`、`delta-bundle`、`task-bundle`、`knowledge` 和 `semantic` 读取 macOS 的 Outlook 缓存，只能在 macOS 上用；在 Windows 上会直接报 `UNSUPPORTED_PLATFORM`，请改用 `search`、`context-bundle` 或 `messages-bundle`。[批量工具用法](#跨目录查询与批量读取)
