@@ -6,7 +6,13 @@ import { call as serviceCall, readState } from '../src/runtime.mjs';
 import { withFullDetail } from '../src/tools.mjs';
 
 // Smoke checks assert diagnostic fields (scanned, body.available), which compact output omits.
-const call = (method, params, options) => serviceCall(method, withFullDetail(method, params), options);
+// A live mailbox keeps syncing: OFFLINE_STORE_CHANGED asks the caller to retry, so the smoke does too.
+const call = async (method, params, options) => {
+  for (let attempt = 1; ; attempt++) {
+    try { return await serviceCall(method, withFullDetail(method, params), options); }
+    catch (error) { if (error.code !== 'OFFLINE_STORE_CHANGED' || attempt === 3) throw error; }
+  }
+};
 import { BackendRouter } from '../src/backend.mjs';
 import { LocalFileBridge, localError } from '../src/offline.mjs';
 
@@ -31,12 +37,15 @@ const both = await call('read', { id: mail.id, max_chars: 200 });
 assert.ok(first.body.text + second.body.text === both.body.text, 'Local body pagination must be stable');
 report.body_pagination = true;
 report.body_derived_from = first.body.derived_from;
-const matches = await call('search', { backend: 'local', query: mail.subject, limit: 1, scan_limit: 5 });
-assert.equal(matches.messages[0].id, mail.id);
+// New mail may arrive during the run, so check membership rather than first place.
+const matches = await call('search', { backend: 'local', query: mail.subject, limit: 5, scan_limit: 20 });
+assert.ok(matches.messages.some(m => m.id === mail.id), 'Subject search must find the sample message');
 const unread = await call('messages', { backend: 'local', unread: true, limit: 3 });
 assert.ok(unread.messages.every(m => m.unread));
-const range = await call('messages', { backend: 'local', after: mail.received_at, limit: 1 });
-assert.equal(range.messages[0].id, mail.id);
+const end = new Date(Date.parse(mail.received_at) + 1000).toISOString();
+const range = await call('messages', { backend: 'local', after: mail.received_at, before: end, limit: 25 });
+assert.ok(range.messages.some(m => m.id === mail.id), 'Date range must include the sample message');
+assert.ok(range.messages.every(m => m.received_at >= mail.received_at && m.received_at < end), 'Date range must exclude messages outside it');
 report.search_and_filters = true;
 const attached = list.messages.find(m => m.has_attachments);
 if (attached) {

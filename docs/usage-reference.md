@@ -190,7 +190,7 @@ COM 模式下，服务应在与 Outlook **相同的 Windows 用户、交互式�
 
 ## 工具和参数
 
-下表列出通用的本地查询命令及其 MCP 工具。macOS 另提供邮件往来 `outlook_conversation` 和增量 `outlook_delta_bundle` 工具。[批量工具用法](#跨目录查询与批量读取)
+下表列出通用的本地查询命令及其 MCP 工具。macOS 另提供邮件往来 `outlook_conversation` 和增量 `outlook_delta_bundle` 工具。命令行的 `conversation`、`delta-bundle`、`task-bundle`、`knowledge` 和 `semantic` 读取 macOS 的 Outlook 缓存，只能在 macOS 上用；在 Windows 上会直接报 `UNSUPPORTED_PLATFORM`，请改用 `search`、`context-bundle` 或 `messages-bundle`。[批量工具用法](#跨目录查询与批量读取)
 
 | CLI / 操作 | MCP 工具 | 功能 |
 |---|---|---|

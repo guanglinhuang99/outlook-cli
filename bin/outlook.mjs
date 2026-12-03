@@ -118,11 +118,11 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
   outlook-local download-all --id <message-id> --out-dir <directory>
   outlook-local save-eml --id <message-id> --out-dir <directory>   Save the message as a .eml file
   outlook-local attachment-text --id <message-id> --index 1 [--max-chars N]
-  outlook-local conversation | delta-bundle | task-bundle [--json '<JSON object>' | --json-file <file|->]
-  outlook-local knowledge status|sync|search|read|source|export|bundle [--json '<JSON object>' | --json-file <file|->]
+  outlook-local conversation | delta-bundle | task-bundle [--json '<JSON object>' | --json-file <file|->]   macOS only
+  outlook-local knowledge status|sync|search|read|source|export|bundle [--json '<JSON object>' | --json-file <file|->]   macOS only
   outlook-local calendar status|calendars|agenda|authorize [--json '<JSON object>' | --json-file <file|->]
                  macOS EventKit; classic Outlook COM on Windows
-  outlook-local semantic sync|search|status [--json '<JSON object>' | --json-file <file|->]
+  outlook-local semantic sync|search|status [--json '<JSON object>' | --json-file <file|->]   macOS only
   outlook-local mcp [--profile full|search] [--require-running]   MCP stdio adapter (search: macOS only)
   outlook-local mcp-config       Print MCP stdio configuration (no secrets)
   outlook-local rpc <operation> --json '<JSON object>'
@@ -130,7 +130,9 @@ const help = `Outlook CLI — read-only local Outlook mail for agents
 
 Messages/search: --after/--before ISO time with timezone, --offset,
 --limit, --scan-limit. Search covers one folder per call; follow next_offset.
-All mailbox commands accept --backend auto|com|local|mac-cache (default auto).
+Mail list, search, read, attachment and bundle commands accept --backend
+auto|com|local|mac-cache (default auto). The macOS-only workflow commands read
+the macOS cache and take their options as JSON.
 auto uses Windows COM/local OST/PST or the macOS HxStore cache by platform.
 Windows auto/com may start classic Outlook on demand (OUTLOOK_AUTO_START=0 disables it).
 local never starts Outlook. auto reports explicit warnings when falling back to cached mail.
@@ -146,6 +148,7 @@ Metadata mode allows 100 results per page. Context mode reads bodies
 with --max-chars and --text-budget-chars and allows 25 results per page.
 Local reads contain cached data only; COM and local IDs are different.
 Semantic search uses a local embedding provider and the macOS cache workflows.
+On Windows, use search, context-bundle and messages-bundle instead of the macOS-only commands.
 Use --json-file - to pass workflow JSON through stdin.
 Use stores -> root_id -> folders to discover other folders.
 Mail lists, search, read and bundles are compact; add --detail full for diagnostic fields.
@@ -235,6 +238,9 @@ async function stop() {
   throw new Error('Service did not stop within the deadline');
 }
 
+// Workflows built on the macOS Outlook cache; test/cli-platform.test.mjs keeps them refused elsewhere.
+const macCacheCommands = ['conversation', 'delta-bundle', 'task-bundle', 'knowledge', 'semantic'];
+
 async function main() {
   const [command = 'help', ...args] = process.argv.slice(2);
   if (['help', '--help', '-h'].includes(command)) { process.stdout.write(help); return; }
@@ -254,6 +260,9 @@ async function main() {
   }
   if (command === 'status') return print(await request('/status'));
   if (command === 'download-all' || command === 'save-eml' || command === 'attachment-text') return print(await attachmentCommand(command, args));
+  if (macCacheCommands.includes(command) && process.platform !== 'darwin') {
+    throw Object.assign(new Error(`outlook-local ${command} reads the macOS Outlook cache and is only available on macOS. On Windows, use search, context-bundle or messages-bundle.`), { code: 'UNSUPPORTED_PLATFORM' });
+  }
   if (['conversation', 'delta-bundle', 'task-bundle'].includes(command)) {
     const { runReadParity } = await import('../src/read-parity.mjs');
     return print(await runReadParity(command, await workflowArguments(args), { call: callFull, stateDir: path.join(runtimeDir, 'read-parity') }));
